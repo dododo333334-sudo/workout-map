@@ -336,5 +336,21 @@ window.TRAINING_LOG = [
         zone: 'Zone 2'
       }
     ]
+  },
+  {
+    date: '2026-11-29',
+    day: 'other',
+    label: '6K 路跑比賽',
+    note: '室外跑步（安南區，Apple Watch），比賽強度；爬升 9 m，步頻 152，平均功率 167 W，總消耗 502 大卡',
+    runs: [
+      {
+        machine: '室外跑步',
+        distanceKm: 6.10,
+        time: '47:31',
+        pace: '7:47',
+        avgHr: 158,
+        zone: 'Zone 4'
+      }
+    ]
   }
 ];
