@@ -352,5 +352,43 @@ window.TRAINING_LOG = [
         zone: 'Zone 4'
       }
     ]
+  },
+  {
+    date: '2026-12-02',
+    day: 'A',
+    label: 'Day A（推為主）',
+    note: '賽後＋休息一週多回來；捲腹機從 Day A 移除',
+    exercises: [
+      {
+        machine: '腿推機',
+        sets: [
+          { weight: 270, unit: 'lb', reps: [9, 8, 7] }
+        ]
+      },
+      {
+        machine: '坐姿器械胸推（掛槓片）',
+        sets: [
+          { weight: 35, unit: 'lb', perSide: true, reps: [11, 7, 7] }
+        ]
+      },
+      {
+        machine: '下拉（雙單握把）',
+        sets: [
+          { weight: 36, unit: 'kg', reps: [8, 9, 8] }
+        ]
+      },
+      {
+        machine: '站立式側平舉機（插銷）',
+        sets: [
+          { weight: 15, unit: 'lb', reps: [15, 13, 12] }
+        ]
+      },
+      {
+        machine: 'Cable 三頭下壓',
+        sets: [
+          { weight: 12.5, unit: 'lb', reps: [8, 7] }
+        ]
+      }
+    ]
   }
 ];
