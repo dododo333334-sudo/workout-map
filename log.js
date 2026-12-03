@@ -390,5 +390,40 @@ window.TRAINING_LOG = [
         ]
       }
     ]
+  },
+  {
+    date: '2026-12-03',
+    day: 'B',
+    label: 'Day B（拉為主）',
+    note: '腿彎舉、髖外展的機器都有人在用，這次沒做',
+    exercises: [
+      {
+        machine: '插銷式上斜胸推',
+        sets: [
+          { weight: 15, unit: 'lb', reps: [12, 12, 12] }
+        ]
+      },
+      {
+        // 公斤機。跟坐姿划船機（插銷）、Newtech M-Torture 2-way row（掛槓片）不是同一台。
+        machine: '划船（公斤機）',
+        sets: [
+          { weight: 42.5, unit: 'kg', reps: [8] },
+          { weight: 35, unit: 'kg', reps: [8, 8] }
+        ]
+      },
+      {
+        // 第二台。跟蝴蝶機反向飛鳥不是同一台。
+        machine: '反向飛鳥（第二台）',
+        sets: [
+          { weight: 18, unit: 'kg', reps: [15, 15, 12] }
+        ]
+      },
+      {
+        machine: 'Cable 二頭彎舉（繩索）',
+        sets: [
+          { weight: 7.5, unit: 'lb', reps: [15, 12] }
+        ]
+      }
+    ]
   }
 ];
