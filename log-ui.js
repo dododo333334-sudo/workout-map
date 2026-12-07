@@ -440,6 +440,7 @@
     return best;
   }
 
+  // 共用片段要含中文。單獨的 cable 會把「寬握 Cable 下拉」誤併到三頭下壓。
   function longestShared(machine) {
     var name = normName(machine);
     var best = null;
@@ -450,7 +451,9 @@
       for (var len = limit; len >= 4; len--) {
         if (len <= bestLen) break;
         for (var i = 0; i + len <= program.length; i++) {
-          if (name.indexOf(program.slice(i, i + len)) >= 0) {
+          var slice = program.slice(i, i + len);
+          if (!/[\u4e00-\u9fff]/.test(slice)) continue;
+          if (name.indexOf(slice) >= 0) {
             best = exercise;
             bestLen = len;
             return;
