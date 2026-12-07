@@ -53,7 +53,7 @@ day 怎麼填：
 機器名稱：
   「依動作」先依主要肌群分區（預設收合，點開才看機器），區內再用 machine 字串分組。請每次都複製同一個名字，標點也要一樣。
   同一個動作如果換了一台機器，要用不同的名字，不要併成一筆。
-  例如「器械把手下拉（插銷）」、「滑輪下拉（橫握把）」和「下拉（雙單握把）」是不同台，必須分開。
+  例如「器械把手下拉（插銷）」、「滑輪下拉（橫握把）」、「下拉（雙單握把）」和「寬握 Cable 下拉」是不同台，必須分開。
 
 範例（進行中的力量課）：
 
@@ -422,6 +422,46 @@ window.TRAINING_LOG = [
         machine: 'Cable 二頭彎舉（繩索）',
         sets: [
           { weight: 7.5, unit: 'lb', reps: [15, 12] }
+        ]
+      }
+    ]
+  },
+  {
+    date: '2026-12-07',
+    day: 'A',
+    label: 'Day A（推）',
+    note: '腿推機有人在用，所以先做胸推；下拉改用寬握 Cable',
+    exercises: [
+      {
+        machine: '坐姿器械胸推（掛槓片）',
+        sets: [
+          { weight: 35, unit: 'lb', perSide: true, reps: [12, 11, 9] }
+        ]
+      },
+      {
+        // 寬握 Cable。跟下拉（雙單握把）、器械把手下拉（插銷）、滑輪下拉（橫握把）都不是同一台。
+        machine: '寬握 Cable 下拉',
+        sets: [
+          { weight: 35, unit: 'lb', reps: [9, 8, 8] }
+        ]
+      },
+      {
+        machine: '腿推機',
+        sets: [
+          { weight: 270, unit: 'lb', reps: [10, 10, 8] }
+        ]
+      },
+      {
+        machine: '站立式側平舉機（插銷）',
+        sets: [
+          { weight: 15, unit: 'lb', reps: [15, 15, 12] }
+        ]
+      },
+      {
+        machine: 'Cable 三頭下壓',
+        sets: [
+          { weight: 10, unit: 'lb', reps: [12] },
+          { weight: 12.5, unit: 'lb', reps: [7, 6] }
         ]
       }
     ]
