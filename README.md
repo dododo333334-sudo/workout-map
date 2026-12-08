@@ -23,3 +23,11 @@
   ]
 }
 ```
+
+## 今日訓練（試算表）
+
+- 網址：`https://dododo333334-sudo.github.io/workout-map/#today`
+- 菜單和紀錄存在 Google 試算表「健身紀錄 workout-log」（Adam 的帳號）。Luna 在「菜單」分頁寫菜單，填法寫在試算表的「說明」分頁。
+- 網頁每完成一組就寫一列到「紀錄」分頁，訓練紀錄分頁會把這些和 `log.js` 一起顯示。
+- 後端程式在 `apps-script/`（Apps Script 網頁應用程式），網址設在 `train.js` 最上面的 `SCRIPT_URL`。
+- 純邏輯在 `train-core.js`，測試在 `tests/`，`bash scripts/check.sh` 會一起跑。
