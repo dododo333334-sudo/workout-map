@@ -7,11 +7,16 @@ const makeSheet = name => {
   const sh = {
     name, data: [], frozen: 0,
     getLastRow: () => sh.data.length,
+    maxRows: 1000,
+    getMaxRows: () => sh.maxRows,
+    insertRowsAfter: (r, n) => { sh.maxRows += n; },
+    getLastColumn: () => Math.max(0, ...sh.data.map(r => r.length)),
     setFrozenRows: n => { sh.frozen = n; },
     deleteRow: r => { sh.data.splice(r - 1, 1); },
     getRange: (row, col, nrows = 1, ncols = 1) => ({
       setValues: vals => {
         if (vals.length !== nrows || vals.some(r => r.length !== ncols)) throw new Error('setValues 維度不符');
+        if (row + nrows - 1 > sh.maxRows) throw new Error('超出工作表列數');
         vals.forEach((line, r) => {
           while (sh.data.length < row + r) sh.data.push([]);
           line.forEach((v, c) => { sh.data[row + r - 1][col + c - 1] = v; });

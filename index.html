@@ -78,7 +78,8 @@
     </div>
     <button type="button" id="today-sync" class="today-sync"></button>
     <ol id="today-list" class="today-list"></ol>
-    <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。</p>
+    <button type="button" id="today-add-ex" class="tx-add today-add-ex" hidden>＋ 加一個動作</button>
+    <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」。</p>
   </div>
 </main>
 
@@ -98,6 +99,17 @@
       <button type="button" class="rest-btn rest-skip" id="rest-skip">跳過</button>
     </div>
   </div>
+</div>
+<div id="picker" class="picker" role="dialog" aria-modal="true" aria-labelledby="picker-title" hidden>
+  <form id="picker-form" class="picker-card">
+    <p id="picker-title" class="picker-title"></p>
+    <input id="picker-input" class="picker-input" type="text" autocomplete="off" placeholder="搜尋或輸入機器名稱" aria-label="動作名稱">
+    <div id="picker-list" class="picker-list"></div>
+    <div class="picker-actions">
+      <button type="button" id="picker-cancel" class="rest-btn picker-cancel">取消</button>
+      <button type="submit" class="picker-ok">用這個名字</button>
+    </div>
+  </form>
 </div>
 <div id="today-toast" class="today-toast" role="status" aria-live="polite"></div>
 <script src="data.js"></script>

@@ -49,13 +49,64 @@
           if (set.warmup) return;
           var reps = Array.isArray(set.reps) ? set.reps : [set.reps];
           reps.forEach(function (r) {
-            sets.push({ set: sets.length + 1, weight: set.emptyBar ? 0 : set.weight, unit: set.unit || 'lb', reps: r });
+            sets.push({ set: sets.length + 1, weight: set.emptyBar ? 0 : set.weight, unit: set.unit || 'lb', perSide: !!set.perSide, reps: r });
           });
         });
         if (sets.length) best = { date: session.date, sets: sets };
       });
     });
     return best;
+  }
+
+  // 試算表「紀錄」裡某個動作在 beforeDate 之前最近一次的每一組。
+  function lastFromRecords(records, name, beforeDate) {
+    var past = (records || []).filter(function (r) { return r.exercise === name && r.date < beforeDate; });
+    if (!past.length) return null;
+    var date = past.reduce(function (a, r) { return r.date > a ? r.date : a; }, '');
+    return {
+      date: date,
+      sets: past.filter(function (r) { return r.date === date; }).sort(function (a, b) { return a.set - b.set; })
+    };
+  }
+
+  // 單位和每邊：手動切過的優先，再來是菜單，最後是上次。
+  function loadSetup(card, last) {
+    var first = last && last.sets[0];
+    return {
+      unit: card.unitEdit || card.unit || (first && first.unit) || 'lb',
+      perSide: card.perSideEdit != null ? card.perSideEdit : card.perSide != null ? card.perSide : !!(first && first.perSide)
+    };
+  }
+
+  // 菜單 + 臨時改名 / 加的動作 + 當天已記但不在菜單上的動作 → 畫面上的卡片。順序只是建議，哪張都能先做。
+  function buildCards(items, edits, logged) {
+    edits = edits || {};
+    var rename = edits.rename || {}, unit = edits.unit || {}, side = edits.perSide || {};
+    var cards = (items || []).map(function (it, i) {
+      var key = 'm' + i;
+      // 臨時換了機器：菜單的建議重量、單位、每邊是給原本那台的，改用新機器上次的
+      if (rename[key] && rename[key] !== it.exercise) it = Object.assign({}, it, { weight: null, unit: '', perSide: null });
+      return {
+        key: key, planned: it.exercise, name: rename[key] || it.exercise, sets: it.sets, reps: it.reps, rest: it.rest,
+        weight: it.weight, unit: it.unit || '', perSide: it.perSide, note: it.note, extra: it.extra || [], day: it.day
+      };
+    });
+    (edits.added || []).forEach(function (a) {
+      cards.push({ key: a.key, planned: '', name: rename[a.key] || a.name, sets: 3, reps: '', rest: 90, weight: null,
+        unit: '', perSide: null, note: '', extra: [], day: a.day || '', added: true });
+    });
+    var names = cards.map(function (c) { return c.name; });
+    (logged || []).forEach(function (r) {
+      if (names.indexOf(r.exercise) >= 0) return;
+      names.push(r.exercise);
+      cards.push({ key: 'o:' + r.exercise, planned: '', name: r.exercise, sets: 1, reps: '', rest: 90, weight: null,
+        unit: r.unit, perSide: r.perSide, note: '', extra: [], day: r.day, added: true });
+    });
+    cards.forEach(function (c) {
+      if (unit[c.key]) c.unitEdit = unit[c.key];
+      if (side[c.key] != null) c.perSideEdit = side[c.key];
+    });
+    return cards;
   }
 
   // 每一組的預設值：重量先用菜單建議，沒有就用上次同一組；次數用目標次數第一個數字，沒有就用上次。
@@ -68,12 +119,12 @@
     return { weight: weight == null ? '' : weight, reps: reps };
   }
 
-  function formatLast(last, unitWord) {
+  function formatLast(last) {
     if (!last || !last.sets.length) return '';
     var parts = [];
     var prev = null;
     last.sets.forEach(function (s) {
-      var load = (s.weight == null || s.weight === '' ? '' : s.weight + (unitWord ? unitWord(s.unit) : s.unit)) + '×';
+      var load = (s.weight == null || s.weight === '' ? '' : s.weight + ' ' + s.unit + (s.perSide ? ' 每邊' : '')) + ' × ';
       if (prev && prev.load === load) prev.reps.push(s.reps);
       else parts.push(prev = { load: load, reps: [s.reps] });
     });
@@ -92,6 +143,7 @@
     (records || []).slice().sort(function (a, b) {
       return a.date < b.date ? -1 : a.date > b.date ? 1 : a.set - b.set;
     }).forEach(function (r) {
+      if (String(r.id).indexOf('legacy-') === 0) return; // 從 log.js 搬過去的，log.js 本身已經會顯示
       var key = r.date + '|' + r.day;
       var s = byKey[key];
       if (!s) {
@@ -105,8 +157,12 @@
         s.exercises.push(ex);
       }
       var tail = ex.sets[ex.sets.length - 1];
-      if (tail && tail.weight === r.weight && tail.unit === r.unit) tail.reps.push(r.reps);
-      else ex.sets.push({ weight: r.weight == null ? 0 : r.weight, unit: r.unit, reps: [r.reps] });
+      if (tail && tail.weight === r.weight && tail.unit === r.unit && !!tail.perSide === !!r.perSide) tail.reps.push(r.reps);
+      else {
+        var set = { weight: r.weight == null ? 0 : r.weight, unit: r.unit, reps: [r.reps] };
+        if (r.perSide) set.perSide = true;
+        ex.sets.push(set);
+      }
     });
     return order.map(function (s) {
       delete s._ex;
@@ -116,7 +172,8 @@
 
   var api = {
     remainingMs: remainingMs, shiftEnd: shiftEnd, clockText: clockText, firstNumber: firstNumber,
-    queueAdd: queueAdd, queueDrop: queueDrop, lastFromLog: lastFromLog, prefill: prefill,
+    queueAdd: queueAdd, queueDrop: queueDrop, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,
+    loadSetup: loadSetup, buildCards: buildCards, prefill: prefill,
     formatLast: formatLast, dayCode: dayCode, recordsToSessions: recordsToSessions
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
