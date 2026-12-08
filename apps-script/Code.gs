@@ -1,0 +1,320 @@
+/**
+ * 健身紀錄 workout-log｜Google 試算表後端（Apps Script 網頁應用程式）
+ * 「菜單」：Luna 寫每次的訓練菜單（一列一個動作）。
+ * 「紀錄」：網頁每完成一組就寫一列。
+ * 「說明」：給 Luna 看的填寫說明。
+ * 網頁 workout-map 的「今日訓練」分頁用 GET 讀菜單、用 text/plain POST 寫紀錄（避開 CORS 預檢）。
+ */
+var MENU_SHEET = '菜單';
+var LOG_SHEET = '紀錄';
+var HELP_SHEET = '說明';
+var MENU_HEAD = ['日期', '課表', '順序', '動作', '組數', '目標次數', '建議重量', '單位', '每邊', '休息秒數', '備註'];
+// 前 8 欄給人看；時間戳、備註、ID 放最後，ID 用來修改或撤銷同一組。
+var LOG_HEAD = ['日期', '課表', '動作', '第幾組', '重量', '單位', '每邊', '次數', '時間戳', '備註', 'ID'];
+var TZ = 'Asia/Taipei';
+
+// 初始菜單：照 workout-map 最近一次實際用的機器和重量；Luna 之後直接改或往下加。
+var SEED_MENU = [
+  ['2026-12-08', 'Day B', 1, '坐姿腿彎舉', 3, '10-12', 27.5, 'kg', '否', 75, ''],
+  ['2026-12-08', 'Day B', 2, '划船（公斤機）', 3, '8-10', 35, 'kg', '否', 120, ''],
+  ['2026-12-08', 'Day B', 3, '插銷式上斜胸推', 3, '10-12', 15, 'lb', '否', 120, ''],
+  ['2026-12-08', 'Day B', 4, '反向飛鳥（第二台）', 3, '12-15', 18, 'kg', '否', 75, ''],
+  ['2026-12-08', 'Day B', 5, 'Cable 二頭彎舉（繩索）', 2, '12', 7.5, 'lb', '否', 75, ''],
+  ['2026-12-08', 'Day B', 6, '髖外展機', 2, '15', 35, 'lb', '否', 75, ''],
+  ['2026-12-14', 'Day A', 1, '腿推機', 3, '8-10', 270, 'lb', '否', 120, ''],
+  ['2026-12-14', 'Day A', 2, '坐姿器械胸推（掛槓片）', 3, '8-10', 35, 'lb', '是', 165, ''],
+  ['2026-12-14', 'Day A', 3, '寬握 Cable 下拉', 3, '10', 35, 'lb', '否', 120, ''],
+  ['2026-12-14', 'Day A', 4, '站立式側平舉機（插銷）', 3, '12-15', 15, 'lb', '否', 75, ''],
+  ['2026-12-14', 'Day A', 5, 'Cable 三頭下壓', 2, '12', 12.5, 'lb', '否', 75, '']
+];
+
+var HELP_ROWS = [
+  ['給 Luna：怎麼寫菜單'],
+  ['1. 到「菜單」分頁，在最後一列下面新增，一列一個動作。舊菜單不用刪，網頁會依日期挑。欄位用第一列的標題對應，順序可以換，但標題文字請照下面寫。'],
+  ['2. 日期：計畫哪天練，格式 2026-12-10。同一天的動作日期要一樣。日期空白的列網頁會略過。'],
+  ['3. 課表：Day A、Day B、Day C 或自訂名稱，例如「全身」。'],
+  ['4. 順序：1、2、3…，只是建議順序。Adam 可以照任何順序做，也可以臨時換機器或加動作。'],
+  ['5. 動作：用網頁訓練紀錄裡一模一樣的機器名稱，例如「划船（公斤機）」「寬握 Cable 下拉」。不同機器分開寫，網頁才對得到「上次」的成績。'],
+  ['6. 組數：數字，例如 3。'],
+  ['7. 目標次數：文字，例如 10-12 或 12，網頁照原樣顯示，預設次數用第一個數字。'],
+  ['8. 建議重量：照機器上的數字寫，例如 45，不要換算。空白的話網頁用上次的重量。'],
+  ['9. 單位：kg 或 lb，跟機器一樣。'],
+  ['10. 每邊：掛槓片、兩邊各掛這個重量寫「是」，否則寫「否」或空白。網頁會顯示「45 lb 每邊」。'],
+  ['11. 休息秒數：組間休息倒數，例如 胸推 165、腿推/划船/下拉/上斜胸推 120、側平舉/三頭/二頭/反向飛鳥/腿彎舉/髖外展 75。空白用 90。'],
+  ['12. 備註：給 Adam 的提醒。'],
+  [''],
+  ['「紀錄」分頁由網頁自動寫入，一列一組，記的是 Adam 實際做的動作、重量、單位和次數（包含臨時換的機器）。log.js 的舊紀錄也已搬進來（ID 開頭是 legacy-）。請不要改「ID」欄。'],
+  ['網頁：https://dododo333334-sudo.github.io/workout-map/#today']
+];
+
+function setup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureSheets_(ss);
+  return '健身紀錄已設定好';
+}
+
+function ensureSheets_(ss) {
+  var menu = ss.getSheetByName(MENU_SHEET);
+  if (!menu) {
+    menu = ss.insertSheet(MENU_SHEET);
+    menu.getRange(1, 1, 1, MENU_HEAD.length).setValues([MENU_HEAD]);
+    var mr = menu.getMaxRows() - 1;
+    menu.getRange(2, 1, mr, 1).setNumberFormat('@');
+    menu.getRange(2, 6, mr, 1).setNumberFormat('@');
+    menu.getRange(2, 9, mr, 1).setNumberFormat('@');
+    menu.getRange(2, 1, SEED_MENU.length, MENU_HEAD.length).setValues(SEED_MENU);
+    menu.setFrozenRows(1);
+  }
+  var log = ss.getSheetByName(LOG_SHEET);
+  if (!log) {
+    log = ss.insertSheet(LOG_SHEET);
+    log.getRange(1, 1, 1, LOG_HEAD.length).setValues([LOG_HEAD]);
+    var lr = log.getMaxRows() - 1;
+    log.getRange(2, 1, lr, 1).setNumberFormat('@');
+    log.getRange(2, 9, lr, 1).setNumberFormat('@');
+    log.setFrozenRows(1);
+  }
+  var help = ss.getSheetByName(HELP_SHEET);
+  if (!help) {
+    help = ss.insertSheet(HELP_SHEET);
+    help.getRange(1, 1, HELP_ROWS.length, 1).setValues(HELP_ROWS);
+  }
+  var blank = ss.getSheetByName('工作表1') || ss.getSheetByName('Sheet1');
+  if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(blank);
+  return { menu: menu, log: log };
+}
+
+function doGet(e) {
+  try {
+    var p = (e && e.parameter) || {};
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sh = ensureSheets_(ss);
+    var today = p.today && isIso_(p.today) ? p.today : todayIso_();
+    var menu = readMenu_(sh.menu);
+    var records = readLog_(sh.log);
+    if (p.action === 'records') return json_({ result: 'success', records: records });
+    var dates = menuDates_(menu);
+    if (p.action === 'dates') return json_({ result: 'success', dates: dates, today: today });
+    var date = p.date && isIso_(p.date) ? p.date : pickDate_(dates, today);
+    var items = menu.filter(function (m) { return m.date === date; });
+    items.sort(function (a, b) { return a.order - b.order; });
+    var names = items.map(function (m) { return m.exercise; });
+    return json_({
+      result: 'success', today: today, date: date, dates: dates, items: items,
+      logged: records.filter(function (r) { return r.date === date; }),
+      last: lastResults_(records, names, date)
+    });
+  } catch (err) {
+    return json_({ result: 'error', error: '讀取失敗：' + err.message });
+  }
+}
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(20000);
+  } catch (err) {
+    return json_({ result: 'error', error: '太多人同時寫入，請稍後再試。' });
+  }
+  try {
+    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var ops = Array.isArray(body.ops) ? body.ops : [body];
+    var sh = ensureSheets_(SpreadsheetApp.getActiveSpreadsheet());
+    var done = [];
+    ops.forEach(function (op) {
+      try {
+        done.push(applyOp_(sh.log, op));
+      } catch (err) {
+        done.push({ id: op && op.id, error: err.message });
+      }
+    });
+    return json_({ result: 'success', done: done });
+  } catch (err) {
+    return json_({ result: 'error', error: '寫入失敗：' + err.message });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function logColumns_(log) {
+  var names = headerIndex_(log).names;
+  var col = {};
+  LOG_HEAD.forEach(function (h) { col[h] = names.indexOf(h); });
+  if (names.indexOf('單邊') >= 0 && col['每邊'] < 0) col['每邊'] = names.indexOf('單邊');
+  if (col['ID'] < 0 || col['動作'] < 0 || col['日期'] < 0) throw new Error('「紀錄」第一列要有「日期」「動作」「ID」欄');
+  return { col: col, width: Math.max(names.length, LOG_HEAD.length) };
+}
+
+function applyOp_(log, op) {
+  if (!op || !op.id) throw new Error('缺少 id');
+  var lc = logColumns_(log);
+  var row = findRowById_(log, String(op.id), lc.col['ID']);
+  if (op.op === 'delete') {
+    if (row) log.deleteRow(row);
+    return { id: op.id, op: 'delete', found: !!row };
+  }
+  if (op.op !== 'log') throw new Error('不認得的動作：' + op.op);
+  if (!isIso_(op.date)) throw new Error('日期格式不對');
+  if (!op.exercise) throw new Error('缺少動作名稱');
+  var reps = Number(op.reps), weight = op.weight === '' || op.weight == null ? '' : Number(op.weight);
+  if (!(reps > 0)) throw new Error('次數要大於 0');
+  if (weight !== '' && !isFinite(weight)) throw new Error('重量不是數字');
+  var line = row ? log.getRange(row, 1, 1, lc.width).getValues()[0] : [];
+  while (line.length < lc.width) line.push('');
+  var put = function (h, v) { if (lc.col[h] >= 0) line[lc.col[h]] = v; };
+  put('日期', op.date);
+  put('課表', op.day || '');
+  put('動作', String(op.exercise).trim());
+  put('第幾組', Number(op.set) || 1);
+  put('重量', weight);
+  put('單位', unitOf_(op.unit) || 'lb');
+  put('每邊', op.perSide ? '是' : '否');
+  put('次數', reps);
+  if (!row) put('時間戳', stamp_(op.at ? new Date(op.at) : new Date()));
+  put('備註', op.note || '');
+  put('ID', String(op.id));
+  var target = row || log.getLastRow() + 1;
+  if (target > log.getMaxRows()) {
+    log.insertRowsAfter(log.getMaxRows(), 500);
+    log.getRange(target, 1, 500, 1).setNumberFormat('@');
+  }
+  log.getRange(target, 1, 1, lc.width).setValues([line]);
+  return { id: op.id, op: 'log', updated: !!row };
+}
+
+function findRowById_(log, id, idCol) {
+  var n = log.getLastRow() - 1;
+  if (n < 1) return 0;
+  var ids = log.getRange(2, idCol + 1, n, 1).getValues();
+  for (var i = ids.length - 1; i >= 0; i--) if (String(ids[i][0]) === id) return i + 2;
+  return 0;
+}
+
+// 欄位用標題名稱對應，不看位置：Luna 之後加欄（例如 RPE、節奏、熱身組）或調換順序都不會壞。
+// 認得的欄位轉成固定欄位；其他有標題、有填的欄位放進 extra，網頁會照標題原樣顯示。
+var MENU_ALIASES = {
+  date: ['日期'], day: ['課表'], order: ['順序'], exercise: ['動作'], sets: ['組數'], reps: ['目標次數', '次數'],
+  weight: ['建議重量', '建議重量kg', '重量'], unit: ['單位'], perSide: ['每邊', '單邊'],
+  rest: ['休息秒數', '休息'], note: ['備註']
+};
+
+function headerIndex_(sheet) {
+  var lastCol = sheet.getLastColumn ? sheet.getLastColumn() : MENU_HEAD.length;
+  if (lastCol < 1) return { cols: 0, names: [] };
+  var names = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  return { cols: lastCol, names: names };
+}
+
+function menuColumns_(names) {
+  var norm = function (h) { return h.replace(/[\s（）()]/g, '').toLowerCase(); };
+  var map = {}, used = {};
+  Object.keys(MENU_ALIASES).forEach(function (key) {
+    var wanted = MENU_ALIASES[key].map(norm);
+    for (var i = 0; i < names.length; i++) {
+      if (!used[i] && names[i] && wanted.indexOf(norm(names[i])) >= 0) { map[key] = i; used[i] = true; break; }
+    }
+  });
+  var extra = [];
+  names.forEach(function (h, i) { if (h && !used[i]) extra.push({ name: h, index: i }); });
+  return { map: map, extra: extra };
+}
+
+function readMenu_(sheet) {
+  var n = sheet.getLastRow() - 1;
+  if (n < 1) return [];
+  var head = headerIndex_(sheet);
+  var cols = menuColumns_(head.names);
+  if (cols.map.date == null || cols.map.exercise == null) throw new Error('「菜單」第一列要有「日期」和「動作」欄');
+  var cell = function (r, key) { var i = cols.map[key]; return i == null || r[i] == null ? '' : r[i]; };
+  var text = function (v) { return v instanceof Date ? isoOf_(v) : String(v).trim(); };
+  // 「10-12」被試算表當成日期時，還原成「月-日」那兩個數字。
+  var repsText = function (v) { return v instanceof Date ? (v.getMonth() + 1) + '-' + v.getDate() : String(v).trim(); };
+  return sheet.getRange(2, 1, n, head.cols).getValues().map(function (r, i) {
+    var weight = cell(r, 'weight'), rest = Number(cell(r, 'rest'));
+    var extra = [];
+    cols.extra.forEach(function (c) {
+      var v = text(r[c.index] == null ? '' : r[c.index]);
+      if (v) extra.push({ name: c.name, value: v });
+    });
+    return {
+      date: isoOf_(cell(r, 'date')), day: text(cell(r, 'day')), order: Number(cell(r, 'order')) || i + 1,
+      exercise: text(cell(r, 'exercise')),
+      sets: Math.max(1, Math.min(10, Math.round(Number(cell(r, 'sets')) || 3))), reps: repsText(cell(r, 'reps')),
+      weight: weight === '' || !isFinite(Number(weight)) ? null : Number(weight),
+      unit: unitOf_(text(cell(r, 'unit'))),
+      perSide: yesNo_(text(cell(r, 'perSide'))),
+      rest: rest > 0 ? Math.round(rest) : 90, note: text(cell(r, 'note')), extra: extra
+    };
+  }).filter(function (m) { return m.date && m.exercise; });
+}
+
+function readLog_(sheet) {
+  var n = sheet.getLastRow() - 1;
+  if (n < 1) return [];
+  var lc = logColumns_(sheet);
+  return sheet.getRange(2, 1, n, lc.width).getValues().map(function (r) {
+    var get = function (h) { var i = lc.col[h]; return i >= 0 && r[i] != null ? r[i] : ''; };
+    var w = get('重量');
+    return {
+      date: isoOf_(get('日期')), day: String(get('課表')), exercise: String(get('動作')).trim(), set: Number(get('第幾組')) || 1,
+      weight: w === '' || !isFinite(Number(w)) ? null : Number(w), unit: unitOf_(String(get('單位'))) || 'lb',
+      perSide: yesNo_(String(get('每邊'))) === true, reps: Number(get('次數')) || 0,
+      at: String(get('時間戳')), note: String(get('備註')), id: String(get('ID'))
+    };
+  }).filter(function (r) { return r.date && r.exercise && r.id; });
+}
+
+function menuDates_(menu) {
+  var seen = {};
+  menu.forEach(function (m) { if (!seen[m.date]) seen[m.date] = m.day; });
+  return Object.keys(seen).sort().map(function (d) { return { date: d, day: seen[d] }; });
+}
+
+// 有今天的菜單就用今天；否則用最近的下一次；都沒有就用最近一次過去的。
+function pickDate_(dates, today) {
+  var list = dates.map(function (d) { return d.date; });
+  if (list.indexOf(today) >= 0) return today;
+  var next = list.filter(function (d) { return d > today; })[0];
+  if (next) return next;
+  return list.length ? list[list.length - 1] : today;
+}
+
+function lastResults_(records, names, beforeDate) {
+  var out = {};
+  names.forEach(function (name) {
+    var past = records.filter(function (r) { return r.exercise === name && r.date < beforeDate; });
+    if (!past.length) return;
+    var last = past.reduce(function (a, r) { return r.date > a ? r.date : a; }, '');
+    out[name] = {
+      date: last,
+      sets: past.filter(function (r) { return r.date === last; })
+        .sort(function (a, b) { return a.set - b.set; })
+        .map(function (r) { return { set: r.set, weight: r.weight, unit: r.unit, perSide: r.perSide, reps: r.reps }; })
+    };
+  });
+  return out;
+}
+
+function unitOf_(s) {
+  var u = String(s || '').trim().toLowerCase();
+  return u === 'kg' || u === '公斤' ? 'kg' : u === 'lb' || u === 'lbs' || u === '磅' ? 'lb' : '';
+}
+// 是 → true，否 → false，空白或看不懂 → null（網頁改用上次的設定）
+function yesNo_(s) {
+  var v = String(s || '').trim();
+  if (/^(是|y|yes|true|每邊|單邊|v|✓)$/i.test(v)) return true;
+  if (/^(否|n|no|false)$/i.test(v)) return false;
+  return null;
+}
+function isIso_(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+function isoOf_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
+  var s = String(v).trim().replace(/\//g, '-');
+  var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  return m ? m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2) : '';
+}
+function todayIso_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
+function stamp_(d) { return Utilities.formatDate(isNaN(d.getTime()) ? new Date() : d, TZ, 'yyyy-MM-dd HH:mm:ss'); }
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}

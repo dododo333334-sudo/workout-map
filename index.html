@@ -16,6 +16,7 @@
   <div class="sticky-bar">
     <nav class="view-switch" role="tablist" aria-label="選擇頁面">
       <button type="button" class="view-tab" id="view-map" role="tab" aria-selected="true" aria-controls="panel-map">肌群圖</button>
+      <button type="button" class="view-tab" id="view-today" role="tab" aria-selected="false" aria-controls="panel-today">今日訓練</button>
       <button type="button" class="view-tab" id="view-log" role="tab" aria-selected="false" aria-controls="panel-log">訓練紀錄</button>
     </nav>
     <nav class="log-modes" id="log-modes" role="tablist" aria-label="訓練紀錄的排法" hidden>
@@ -59,12 +60,63 @@
     <p id="log-summary" class="day-title" hidden></p>
     <p id="log-hint" class="hint" hidden></p>
     <div id="log-root"></div>
-    <p class="hint log-how">新增一筆：打開 log.js，加在 TRAINING_LOG 的最後面。格式寫在那個檔案的最上面。</p>
+    <p class="hint log-how">「今日訓練」記下的每一組會自動出現在這裡。舊紀錄在 log.js。</p>
+  </div>
+  <div id="panel-today" role="tabpanel" aria-labelledby="view-today" hidden>
+    <div class="today-dates">
+      <button type="button" class="today-step" id="today-prev" aria-label="上一次菜單">‹</button>
+      <label class="today-current">
+        <span class="today-date" id="today-date">—</span>
+        <span class="today-day" id="today-day"></span>
+        <select id="today-pick" class="today-pick" aria-label="選擇菜單日期"></select>
+      </label>
+      <button type="button" class="today-step" id="today-next" aria-label="下一次菜單">›</button>
+    </div>
+    <div id="today-error" class="today-error" role="alert" hidden>
+      <span id="today-error-text"></span>
+      <button type="button" id="today-retry" class="today-retry">重試</button>
+    </div>
+    <button type="button" id="today-sync" class="today-sync"></button>
+    <ol id="today-list" class="today-list"></ol>
+    <button type="button" id="today-add-ex" class="tx-add today-add-ex" hidden>＋ 加一個動作</button>
+    <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」。</p>
   </div>
 </main>
+
+<div id="rest" class="rest" role="timer" aria-live="polite" hidden>
+  <div class="rest-dial">
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <circle class="rest-track" cx="60" cy="60" r="54"></circle>
+      <circle class="rest-ring" id="rest-ring" cx="60" cy="60" r="54"></circle>
+    </svg>
+    <span class="rest-time" id="rest-time">0:00</span>
+  </div>
+  <div class="rest-side">
+    <p class="rest-label" id="rest-label"></p>
+    <div class="rest-actions">
+      <button type="button" class="rest-btn" id="rest-minus">−15 秒</button>
+      <button type="button" class="rest-btn" id="rest-plus">＋15 秒</button>
+      <button type="button" class="rest-btn rest-skip" id="rest-skip">跳過</button>
+    </div>
+  </div>
+</div>
+<div id="picker" class="picker" role="dialog" aria-modal="true" aria-labelledby="picker-title" hidden>
+  <form id="picker-form" class="picker-card">
+    <p id="picker-title" class="picker-title"></p>
+    <input id="picker-input" class="picker-input" type="text" autocomplete="off" placeholder="搜尋或輸入機器名稱" aria-label="動作名稱">
+    <div id="picker-list" class="picker-list"></div>
+    <div class="picker-actions">
+      <button type="button" id="picker-cancel" class="rest-btn picker-cancel">取消</button>
+      <button type="submit" class="picker-ok">用這個名字</button>
+    </div>
+  </form>
+</div>
+<div id="today-toast" class="today-toast" role="status" aria-live="polite"></div>
 <script src="data.js"></script>
 <script src="app.js"></script>
 <script src="log.js"></script>
+<script src="train-core.js"></script>
+<script src="train.js"></script>
 <script src="log-ui.js"></script>
 </body>
 </html>

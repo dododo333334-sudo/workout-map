@@ -195,6 +195,8 @@
 
   function parseLog() {
     var raw = Array.isArray(window.TRAINING_LOG) ? window.TRAINING_LOG : [];
+    // 網頁「今日訓練」寫進試算表的紀錄（train.js 轉成同樣格式），排在 log.js 之後。
+    if (Array.isArray(window.WM_SHEET_LOG)) raw = raw.concat(window.WM_SHEET_LOG);
     var items = [];
     var problems = [];
     raw.forEach(function (entry, index) {
@@ -669,6 +671,7 @@
   function route() {
     if (location.hash === '#log') return { view: 'log', mode: 'date' };
     if (location.hash === '#progress') return { view: 'log', mode: 'exercise' };
+    if (location.hash === '#today') return { view: 'today', mode: 'date' };
     return { view: 'map', mode: 'date' };
   }
 
@@ -700,14 +703,21 @@
   function paint() {
     var where = route();
     var showLog = where.view === 'log';
-    $('panel-map').hidden = showLog;
+    var showToday = where.view === 'today';
+    $('panel-map').hidden = showLog || showToday;
     $('panel-log').hidden = !showLog;
+    $('panel-today').hidden = !showToday;
     $('log-modes').hidden = !showLog;
-    $('view-map').setAttribute('aria-selected', showLog ? 'false' : 'true');
+    $('view-map').setAttribute('aria-selected', showLog || showToday ? 'false' : 'true');
     $('view-log').setAttribute('aria-selected', showLog ? 'true' : 'false');
+    $('view-today').setAttribute('aria-selected', showToday ? 'true' : 'false');
+    if (window.WMToday) {
+      if (showToday) window.WMToday.show();
+      else window.WMToday.hide();
+    }
     $('mode-date').setAttribute('aria-selected', where.mode === 'date' ? 'true' : 'false');
     $('mode-exercise').setAttribute('aria-selected', where.mode === 'exercise' ? 'true' : 'false');
-    document.title = showLog ? '訓練紀錄 · 每週訓練肌群圖' : '每週訓練肌群圖';
+    document.title = showLog ? '訓練紀錄 · 每週訓練肌群圖' : showToday ? '今日訓練 · 每週訓練肌群圖' : '每週訓練肌群圖';
     if (showLog) {
       try {
         renderLog(where);
@@ -752,6 +762,10 @@
     if (!$('panel-map') || !$('panel-log') || !$('view-map') || !$('view-log')) return;
     $('view-map').addEventListener('click', function () { navigate('map', null); });
     $('view-log').addEventListener('click', function () { navigate('log', null); });
+    $('view-today').addEventListener('click', function () { navigate('today', null); });
+    window.addEventListener('wm:sheet-log', function () {
+      if (route().view === 'log') paint();
+    });
     $('mode-date').addEventListener('click', function () { navigate('log', null); });
     $('mode-exercise').addEventListener('click', function () { navigate('progress', null); });
     window.addEventListener('hashchange', function () {
