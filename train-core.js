@@ -136,6 +136,123 @@
     return m ? m[1].toUpperCase() : 'other';
   }
 
+  // 重量輸入：最多 4 位整數、一個小數點、兩位小數（270、1000、27.5、12.5）。逗號當小數點。
+  function sanitizeWeight(value) {
+    var s = String(value == null ? '' : value).replace(/,/g, '.').replace(/[^\d.]/g, '');
+    var dot = s.indexOf('.');
+    if (dot < 0) return s.slice(0, 4);
+    var whole = s.slice(0, dot).slice(0, 4);
+    var frac = s.slice(dot + 1).replace(/\./g, '').slice(0, 2);
+    return whole + '.' + frac;
+  }
+
+  function sanitizeReps(value) {
+    return String(value == null ? '' : value).replace(/\D/g, '').slice(0, 3);
+  }
+
+  // 橘色標籤上的教練處方。重量、單位、每邊用菜單上的，不用 Adam 臨時切的單位。
+  function coachLabel(card) {
+    if (!card || card.added) return '';
+    var bits = [];
+    if (card.weight != null && card.weight !== '') {
+      bits.push(String(card.weight) + (card.unit ? ' ' + card.unit : '') + (card.perSide ? ' 每邊' : ''));
+    }
+    if (card.sets) bits.push(card.sets + ' 組');
+    if (card.reps) bits.push(String(card.reps) + ' 下');
+    return bits.length ? '教練建議 ' + bits.join(' × ') : '';
+  }
+
+  function positiveOrder(value) {
+    var n = Number(value);
+    return isFinite(n) && n > 0 ? Math.round(n) : 0;
+  }
+
+  // 這天實際開始的順序。1 = 第一個按下完成的動作。同一動作沿用同一個數字。
+  // records 裡已有的 order 優先，其次是手機上記住的，再來用時間戳補沒寫到的舊列。
+  function assignOrder(records, localOrders, exercise) {
+    var map = {};
+    (records || []).forEach(function (r) {
+      if (!r || !r.exercise) return;
+      var n = positiveOrder(r.order);
+      if (n && (!map[r.exercise] || n < map[r.exercise])) map[r.exercise] = n;
+    });
+    var local = localOrders && typeof localOrders === 'object' ? localOrders : {};
+    Object.keys(local).forEach(function (name) {
+      if (!name || map[name]) return;
+      var n = positiveOrder(local[name]);
+      if (n) map[name] = n;
+    });
+    if (!map[exercise]) {
+      var groups = {};
+      (records || []).forEach(function (r) {
+        if (!r || !r.exercise || map[r.exercise]) return;
+        var g = groups[r.exercise] || (groups[r.exercise] = { at: '' });
+        if (r.at && (!g.at || String(r.at) < g.at)) g.at = String(r.at);
+      });
+      var used = {};
+      Object.keys(map).forEach(function (k) { used[map[k]] = true; });
+      var n = 1;
+      Object.keys(groups).sort(function (a, b) {
+        var as = groups[a].at, bs = groups[b].at;
+        if (as && bs && as !== bs) return as < bs ? -1 : 1;
+        if (as && !bs) return -1;
+        if (!as && bs) return 1;
+        return a < b ? -1 : a > b ? 1 : 0;
+      }).forEach(function (name) {
+        while (used[n]) n += 1;
+        map[name] = n;
+        used[n] = true;
+        n += 1;
+      });
+    }
+    if (map[exercise]) return map[exercise];
+    var max = 0;
+    Object.keys(map).forEach(function (k) { if (map[k] > max) max = map[k]; });
+    return max + 1;
+  }
+
+  function parseAt(value) {
+    if (value == null || value === '') return NaN;
+    var s = String(value).trim();
+    var direct = Date.parse(s);
+    if (!isNaN(direct)) return direct;
+    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+    if (!m) return NaN;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0)).getTime();
+  }
+
+  // 完成通知用：做了幾個動作、幾組，以及第一組到最後一組的分鐘數（沒有時間戳就省略）。
+  function sessionSummary(records) {
+    var names = {};
+    var sets = 0;
+    var first = null;
+    var last = null;
+    (records || []).forEach(function (r) {
+      if (!r || !r.exercise) return;
+      names[r.exercise] = 1;
+      sets += 1;
+      var t = parseAt(r.at);
+      if (isNaN(t)) return;
+      if (first == null || t < first) first = t;
+      if (last == null || t > last) last = t;
+    });
+    var minutes = null;
+    if (first != null && last != null && last > first) minutes = Math.round((last - first) / 60000);
+    return { exercises: Object.keys(names).length, sets: sets, minutes: minutes };
+  }
+
+  function summaryLine(summary) {
+    var line = (summary.exercises || 0) + ' 個動作、' + (summary.sets || 0) + ' 組';
+    if (summary.minutes == null) return line;
+    if (summary.minutes < 1) return line + '，總時間不到 1 分鐘';
+    return line + '，總時間約 ' + summary.minutes + ' 分鐘';
+  }
+
+  // 倒數結束且這次還沒響過。畫面是否在前景由呼叫端看 visibility，這裡只看時間戳。
+  function alarmPending(rest, now) {
+    return !!(rest && !rest.fired && remainingMs(rest.endAt, now) <= 0);
+  }
+
   // 試算表「紀錄」→ log.js 同樣格式的 sessions，讓訓練紀錄分頁一起顯示。
   function recordsToSessions(records) {
     var byKey = {};
@@ -174,7 +291,10 @@
     remainingMs: remainingMs, shiftEnd: shiftEnd, clockText: clockText, firstNumber: firstNumber,
     queueAdd: queueAdd, queueDrop: queueDrop, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,
     loadSetup: loadSetup, buildCards: buildCards, prefill: prefill,
-    formatLast: formatLast, dayCode: dayCode, recordsToSessions: recordsToSessions
+    formatLast: formatLast, dayCode: dayCode, recordsToSessions: recordsToSessions,
+    sanitizeWeight: sanitizeWeight, sanitizeReps: sanitizeReps, coachLabel: coachLabel,
+    assignOrder: assignOrder, sessionSummary: sessionSummary, summaryLine: summaryLine,
+    alarmPending: alarmPending
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WMTrain = api;

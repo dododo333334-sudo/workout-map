@@ -83,6 +83,7 @@
   </div>
 </main>
 
+<div id="rest-flash" class="rest-flash" hidden></div>
 <div id="rest" class="rest" role="timer" aria-live="polite" hidden>
   <div class="rest-dial">
     <svg viewBox="0 0 120 120" aria-hidden="true">
@@ -110,6 +111,14 @@
       <button type="submit" class="picker-ok">用這個名字</button>
     </div>
   </form>
+</div>
+<div id="done-modal" class="done-modal" role="dialog" aria-modal="true" aria-labelledby="done-title" hidden>
+  <div class="done-card">
+    <div id="done-bits" class="done-bits" aria-hidden="true"></div>
+    <h2 id="done-title" class="done-title">訓練完成！</h2>
+    <p id="done-summary" class="done-summary"></p>
+    <button type="button" id="done-ok" class="done-ok">好</button>
+  </div>
 </div>
 <div id="today-toast" class="today-toast" role="status" aria-live="polite"></div>
 <script src="data.js"></script>

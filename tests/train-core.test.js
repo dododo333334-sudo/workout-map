@@ -76,9 +76,74 @@ assert.deepStrictEqual(T.prefill({ weight: null, reps: '' }, last, 3), { weight:
 assert.deepStrictEqual(T.prefill({ weight: null, reps: '' }, last, 5), { weight: 270, reps: 8 }, '超過上次組數用最後一組');
 assert.deepStrictEqual(T.prefill({ weight: null, reps: '12' }, null, 1), { weight: '', reps: 12 });
 
+// 重量可以到 4 位數，也可以有小數；次數只留數字
+assert.strictEqual(T.sanitizeWeight('270'), '270');
+assert.strictEqual(T.sanitizeWeight('1000'), '1000');
+assert.strictEqual(T.sanitizeWeight('10000'), '1000');
+assert.strictEqual(T.sanitizeWeight('27.5'), '27.5');
+assert.strictEqual(T.sanitizeWeight('12.5'), '12.5');
+assert.strictEqual(T.sanitizeWeight('12,5'), '12.5');
+assert.strictEqual(T.sanitizeWeight('1000.5'), '1000.5');
+assert.strictEqual(T.sanitizeWeight('12.345'), '12.34');
+assert.strictEqual(T.sanitizeWeight('12.5.6'), '12.56');
+assert.strictEqual(T.sanitizeWeight('abc'), '');
+assert.strictEqual(T.sanitizeWeight(null), '');
+assert.strictEqual(T.sanitizeReps('12'), '12');
+assert.strictEqual(T.sanitizeReps('8a'), '8');
+assert.strictEqual(T.sanitizeReps('1000'), '100');
+
+// 教練建議寫在原本的橘色標籤：重量 × 組數 × 次數
+assert.strictEqual(T.coachLabel({ weight: 35, unit: 'lb', perSide: false, sets: 3, reps: '8-10' }), '教練建議 35 lb × 3 組 × 8-10 下');
+assert.strictEqual(T.coachLabel({ weight: 35, unit: 'lb', perSide: true, sets: 3, reps: '8-10' }), '教練建議 35 lb 每邊 × 3 組 × 8-10 下');
+assert.strictEqual(T.coachLabel({ weight: 27.5, unit: 'kg', sets: 3, reps: '10-12' }), '教練建議 27.5 kg × 3 組 × 10-12 下');
+assert.strictEqual(T.coachLabel({ weight: null, unit: 'lb', sets: 3, reps: '10' }), '教練建議 3 組 × 10 下');
+assert.strictEqual(T.coachLabel({ added: true, weight: 20, unit: 'lb', sets: 3, reps: '10' }), '');
+
+// 實際順序：第一個開始的動作是 1，同一動作的下一組沿用；沒寫 order 的舊列靠時間戳
+assert.strictEqual(T.assignOrder([], {}, '腿推機'), 1);
+assert.strictEqual(T.assignOrder([{ exercise: '腿推機', order: 1, set: 1 }], {}, '腿推機'), 1);
+assert.strictEqual(T.assignOrder([{ exercise: '腿推機', order: 1, set: 2 }], {}, '胸推'), 2);
+assert.strictEqual(T.assignOrder([
+  { exercise: '胸推', at: '2026-12-10T10:05:00' },
+  { exercise: '腿推機', at: '2026-12-10T10:00:00' }
+], {}, '腿推機'), 1);
+assert.strictEqual(T.assignOrder([
+  { exercise: '胸推', at: '2026-12-10T10:05:00' },
+  { exercise: '腿推機', at: '2026-12-10T10:00:00' }
+], {}, '胸推'), 2);
+assert.strictEqual(T.assignOrder([{ exercise: '腿推機', at: '2026-12-10T10:00:00' }], {}, '胸推'), 2);
+assert.strictEqual(T.assignOrder([], { '腿推機': 1 }, '胸推'), 2);
+assert.strictEqual(T.assignOrder([{ exercise: '腿推機', order: 2 }], { '腿推機': 1 }, '腿推機'), 2, '試算表上的順序優先');
+assert.strictEqual(T.assignOrder([{ exercise: '腿推機', order: 1 }, { exercise: '胸推', at: '2026-12-10T09:00:00' }], {}, '下拉'), 3);
+
+// 練完摘要
+assert.deepStrictEqual(T.sessionSummary([
+  { exercise: '腿推機', at: '2026-12-10T02:00:00.000Z', set: 1 },
+  { exercise: '腿推機', at: '2026-12-10T02:10:00.000Z', set: 2 },
+  { exercise: '胸推', at: '2026-12-10T02:40:00.000Z', set: 1 }
+]), { exercises: 2, sets: 3, minutes: 40 });
+assert.deepStrictEqual(T.sessionSummary([
+  { exercise: '腿推機', at: '2026-12-10 10:00:00' },
+  { exercise: '胸推', at: '2026-12-10 10:35:00' }
+]), { exercises: 2, sets: 2, minutes: 35 });
+assert.strictEqual(T.sessionSummary([{ exercise: '腿推機', at: '2026-12-10T02:00:00.000Z' }]).minutes, null);
+assert.strictEqual(T.sessionSummary([
+  { exercise: '腿推機', at: '2026-12-10T02:00:00.000Z' },
+  { exercise: '腿推機', at: '2026-12-10T02:00:20.000Z' }
+]).minutes, 0);
+assert.strictEqual(T.summaryLine({ exercises: 2, sets: 6, minutes: 48 }), '2 個動作、6 組，總時間約 48 分鐘');
+assert.strictEqual(T.summaryLine({ exercises: 1, sets: 1, minutes: null }), '1 個動作、1 組');
+assert.strictEqual(T.summaryLine({ exercises: 1, sets: 2, minutes: 0 }), '1 個動作、2 組，總時間不到 1 分鐘');
+
+// 休息結束用結束時間判斷，不靠倒數累加；已經響過就不要再響
+assert.strictEqual(T.alarmPending({ endAt: 10000, fired: false }, 10000), true);
+assert.strictEqual(T.alarmPending({ endAt: 10000, fired: false }, 4000), false);
+assert.strictEqual(T.alarmPending({ endAt: 10000, fired: true }, 12000), false);
+assert.strictEqual(T.alarmPending(null, 12000), false);
+
 // 試算表紀錄 → 訓練紀錄格式，並通過 log.js 同一套檢查
 const sessions = T.recordsToSessions([
-  { date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 2, weight: 35, unit: 'kg', reps: 8 },
+  { date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 2, weight: 35, unit: 'kg', reps: 8, order: 2 },
   { date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 1, weight: 35, unit: 'kg', reps: 9 },
   { date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 3, weight: 30, unit: 'kg', reps: 10 },
   { date: '2026-12-10', day: '全身', exercise: '腿推機', set: 1, weight: 270, unit: 'lb', reps: 10 },
