@@ -15,6 +15,11 @@
   var restTimer = null;
   var wakeLock = null;
   var audio = null;
+  var keepAlive = null;
+  var scheduledNodes = [];
+  var scheduledEnd = 0;
+  var alertOnVisible = false;
+  var flashTimer = null;
   var flushing = false;
 
   function $(id) { return document.getElementById(id); }
@@ -161,6 +166,7 @@
     var all = readJson(KEY_EDITS, {});
     var e = all[state.data.date] || {};
     e.rename = e.rename || {}; e.unit = e.unit || {}; e.perSide = e.perSide || {}; e.added = e.added || [];
+    e.orders = e.orders || {};
     return e;
   }
   function saveEdits(e) {
@@ -183,8 +189,24 @@
   }
 
   /* ---------- 畫面 ---------- */
+  function dayLogs() {
+    var map = setRecords();
+    return Object.keys(map).map(function (k) { return map[k]; });
+  }
+  // 這天第幾個開始做的動作。舊版後端會忽略 order，沒部署也不影響記組。
+  function orderFor(name) {
+    var edits = readEdits();
+    var n = T.assignOrder(dayLogs(), edits.orders, name);
+    if (edits.orders[name] !== n) {
+      edits.orders[name] = n;
+      saveEdits(edits);
+    }
+    return n;
+  }
+
   function render() {
     if (!state.active) return;
+    closeDone();
     var list = $('today-list');
     var data = state.data;
     $('today-error').hidden = !state.error;
@@ -241,14 +263,26 @@
     var last = lastFor(card.name);
     var setup = T.loadSetup(card, last);
     var head = make('div', 'tx-head');
-    head.appendChild(make('h3', 'tx-name', card.name));
+    var title = make('h3', 'tx-name');
+    title.appendChild(document.createTextNode(card.name));
+    title.appendChild(make('span', 'tx-check', '✓ 完成'));
+    head.appendChild(title);
     head.appendChild(make('span', 'tx-meta', card.added ? '自己加的' : card.sets + ' 組 × ' + (card.reps || '?')));
     node.appendChild(head);
+    var coach = T.coachLabel(card);
+    if (coach || card.note) {
+      var note = make('p', 'tx-note');
+      if (coach) note.appendChild(document.createTextNode(coach));
+      if (card.note) {
+        if (coach) note.appendChild(document.createElement('br'));
+        note.appendChild(document.createTextNode(card.note));
+      }
+      node.appendChild(note);
+    }
     if (card.planned && card.planned !== card.name) node.appendChild(make('p', 'tx-info', '菜單原本是：' + card.planned));
     var info = ['休息 ' + card.rest + ' 秒'].concat((card.extra || []).map(function (x) { return x.name + ' ' + x.value; }));
     node.appendChild(make('p', 'tx-info', info.join(' · ')));
     if (last) node.appendChild(make('p', 'tx-last', '上次 ' + shortDate(last.date) + '：' + T.formatLast(last)));
-    if (card.note) node.appendChild(make('p', 'tx-note', card.note));
 
     // 單位（kg / lb 滑塊）、每邊、換動作
     var tools = make('div', 'tx-tools');
@@ -297,41 +331,102 @@
     }).map(function (k) { return Number(k.split('|').pop()); });
     var count = Math.max(card.sets, Math.max.apply(null, [0].concat(used)));
     var rows = make('ol', 'tx-sets');
-    for (var n = 1; n <= count; n++) rows.appendChild(setRow(card, setup, n, records[card.name + '|' + n], last));
+    for (var n = 1; n <= count; n++) rows.appendChild(setRow(card, setup, n, records[card.name + '|' + n], last, syncCard));
     node.appendChild(rows);
     var add = make('button', 'tx-add', '＋ 加一組');
     add.type = 'button';
     add.addEventListener('click', function () {
-      rows.appendChild(setRow(card, setup, rows.children.length + 1, null, last));
+      rows.appendChild(setRow(card, setup, rows.children.length + 1, null, last, syncCard));
+      syncCard(false);
+      closeDone();
     });
     node.appendChild(add);
     function paintUnits() {
       node.querySelectorAll('.tx-set:not(.is-done) .tx-weight .tx-unit').forEach(function (x) { x.textContent = loadText(setup.unit, setup.perSide); });
     }
+    function syncCard(justNow) {
+      var was = node.classList.contains('is-complete');
+      var list = node.querySelectorAll('.tx-set');
+      var complete = list.length > 0;
+      for (var i = 0; i < list.length; i++) {
+        if (!list[i].classList.contains('is-done')) complete = false;
+      }
+      node.classList.toggle('is-complete', complete);
+      if (justNow && complete && !was) {
+        node.classList.remove('is-just-done');
+        void node.offsetWidth;
+        node.classList.add('is-just-done');
+      }
+      return complete;
+    }
+    syncCard(false);
     return node;
   }
 
-  function numberInput(label, value, step, unit) {
+  // 點一下先全選，下一鍵蓋掉舊數字，而不是接在後面。type=text 才選得到（iOS 的 type=number 會忽略 select）。
+  function selectOnTap(input) {
+    var fresh = false;
+    function pick() {
+      var len = input.value.length;
+      if (!len) return;
+      try { input.setSelectionRange(0, len); } catch (err) {}
+      try { input.select(); } catch (err) {}
+    }
+    input.addEventListener('focus', function () {
+      fresh = true;
+      pick();
+      setTimeout(pick, 0);
+      setTimeout(pick, 40);
+    });
+    input.addEventListener('mouseup', function (e) {
+      if (!fresh) return;
+      e.preventDefault();
+      pick();
+      fresh = false;
+    });
+    input.addEventListener('input', function () { fresh = false; });
+    input.addEventListener('blur', function () { fresh = false; });
+  }
+
+  function numberInput(label, value, kind, unit) {
+    var weight = kind === 'weight';
     var wrap = make('label', 'tx-field');
     var input = make('input', 'tx-input');
-    input.type = 'number';
-    input.inputMode = 'decimal';
-    input.step = step;
-    input.min = '0';
-    input.value = value === '' || value == null ? '' : value;
+    input.type = 'text';
+    input.setAttribute('inputmode', weight ? 'decimal' : 'numeric');
+    input.setAttribute('pattern', weight ? '[0-9]*[.]?[0-9]*' : '[0-9]*');
+    input.maxLength = weight ? 7 : 3;
+    input.autocomplete = 'off';
+    input.autocorrect = 'off';
+    input.spellcheck = false;
+    input.setAttribute('autocapitalize', 'off');
+    input.value = value === '' || value == null ? '' : String(value);
     input.setAttribute('aria-label', label);
+    input.addEventListener('input', function () {
+      var next = weight ? T.sanitizeWeight(input.value) : T.sanitizeReps(input.value);
+      if (next !== input.value) input.value = next;
+    });
+    selectOnTap(input);
     wrap.appendChild(input);
     wrap.appendChild(make('span', 'tx-unit', unit));
     return { wrap: wrap, input: input };
   }
 
-  function setRow(card, setup, n, record, last) {
+  function dayComplete() {
+    var cards = document.querySelectorAll('#today-list .tx-card');
+    if (!cards.length) return false;
+    for (var i = 0; i < cards.length; i++) {
+      if (!cards[i].classList.contains('is-complete')) return false;
+    }
+    return true;
+  }
+
+  function setRow(card, setup, n, record, last, onChange) {
     var row = make('li', 'tx-set');
     var pre = T.prefill(card, last, n);
-    var w = numberInput('第 ' + n + ' 組重量', record ? record.weight : pre.weight, 'any', record ? loadText(record.unit, record.perSide) : loadText(setup.unit, setup.perSide));
+    var w = numberInput('第 ' + n + ' 組重量', record ? record.weight : pre.weight, 'weight', record ? loadText(record.unit, record.perSide) : loadText(setup.unit, setup.perSide));
     w.wrap.classList.add('tx-weight');
-    var r = numberInput('第 ' + n + ' 組次數', record ? record.reps : pre.reps, '1', '下');
-    r.input.inputMode = 'numeric';
+    var r = numberInput('第 ' + n + ' 組次數', record ? record.reps : pre.reps, 'reps', '下');
     var btn = make('button', 'tx-done');
     btn.type = 'button';
     row.appendChild(make('span', 'tx-no', String(n)));
@@ -350,6 +445,7 @@
     paint();
     function changed() {
       if (current) paint(Number(w.input.value) !== Number(current.weight) || Number(r.input.value) !== Number(current.reps) ? 'edit' : '');
+      if (onChange) onChange(false);
     }
     w.input.addEventListener('input', changed);
     r.input.addEventListener('input', changed);
@@ -362,23 +458,31 @@
         enqueue({ op: 'delete', id: current.id, date: state.data.date, exercise: current.exercise, set: n });
         current = null;
         paint();
+        if (onChange) onChange(false);
+        closeDone();
         w.wrap.querySelector('.tx-unit').textContent = loadText(setup.unit, setup.perSide);
         toast('已撤銷第 ' + n + ' 組');
         return;
       }
       var reps = Number(r.input.value);
       if (!(reps > 0)) { r.input.focus(); toast('請先填次數'); return; }
+      var rawWeight = w.input.value;
+      var weight = rawWeight === '' || rawWeight === '.' ? '' : Number(rawWeight);
+      if (weight !== '' && !isFinite(weight)) { w.input.focus(); toast('重量請填數字'); return; }
       var op = {
         op: 'log', id: current ? current.id : newId(), at: new Date().toISOString(),
         date: state.data.date, day: card.day || ($('today-day').textContent || ''), exercise: card.name, set: n,
-        weight: w.input.value === '' ? '' : Number(w.input.value),
+        weight: weight,
         unit: current && editing ? current.unit : setup.unit,
-        perSide: current && editing ? current.perSide : setup.perSide, reps: reps
+        perSide: current && editing ? current.perSide : setup.perSide, reps: reps,
+        order: orderFor(card.name)
       };
       current = op;
       paint('busy');
+      if (onChange) onChange(true);
       enqueue(op).then(function () { paint(); });
       if (!editing) startRest(card.rest, card.name + ' 第 ' + n + ' 組完成');
+      if (!editing && dayComplete()) showDone();
     });
     return row;
   }
@@ -427,6 +531,37 @@
     });
   }
 
+  function burst(box) {
+    if (!box) return;
+    box.textContent = '';
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) return;
+    var colors = ['#1e7a46', '#4cd182', '#b3261e', '#f3b4ab', '#ffd36b', '#fff4d6'];
+    for (var i = 0; i < 18; i++) {
+      var bit = make('i', 'done-bit');
+      bit.style.left = (6 + Math.random() * 88) + '%';
+      bit.style.background = colors[i % colors.length];
+      bit.style.animationDelay = (Math.random() * 0.18) + 's';
+      bit.style.animationDuration = (0.9 + Math.random() * 0.45) + 's';
+      box.appendChild(bit);
+    }
+  }
+  function showDone() {
+    var box = $('done-modal');
+    if (!box) return;
+    var summary = T.sessionSummary(dayLogs());
+    var line = $('done-summary');
+    if (line) line.textContent = T.summaryLine(summary);
+    burst($('done-bits'));
+    box.hidden = false;
+    var ok = $('done-ok');
+    if (ok) ok.focus();
+  }
+  function closeDone() {
+    var box = $('done-modal');
+    if (box) box.hidden = true;
+  }
+
   var toastTimer = null;
   function toast(text) {
     var node = $('today-toast');
@@ -438,14 +573,18 @@
 
   /* ---------- 休息倒數 ---------- */
   function startRest(sec, label) {
+    unlockAudio();
     var rest = { endAt: Date.now() + sec * 1000, total: sec * 1000, label: label, fired: false };
     writeJson(KEY_REST, rest);
+    scheduleBeep(rest.endAt);
     showRest();
   }
   function showRest() {
     var rest = readJson(KEY_REST, null);
     var sheet = $('rest');
-    if (!rest || (rest.fired && Date.now() - rest.endAt > 3000)) { sheet.hidden = true; stopTicking(); return; }
+    if (!rest) { sheet.hidden = true; stopTicking(); return; }
+    var now = Date.now();
+    if (rest.fired && now - rest.endAt > 3200) { sheet.hidden = true; stopTicking(); return; }
     sheet.hidden = false;
     $('rest-label').textContent = rest.label;
     tick();
@@ -458,19 +597,20 @@
   function tick() {
     var rest = readJson(KEY_REST, null);
     if (!rest) return;
-    var left = T.remainingMs(rest.endAt, Date.now());
+    var now = Date.now();
+    var left = T.remainingMs(rest.endAt, now);
     $('rest-time').textContent = left > 0 ? T.clockText(left) : '時間到';
     var ring = $('rest-ring');
     var len = 2 * Math.PI * 54;
     ring.style.strokeDasharray = len;
     ring.style.strokeDashoffset = len * (1 - left / Math.max(rest.total, 1));
     $('rest').classList.toggle('is-over', left <= 0);
-    if (left <= 0 && !rest.fired) {
-      rest.fired = true;
-      writeJson(KEY_REST, rest);
-      alarm();
-      setTimeout(showRest, 3100);
-    }
+    // 鎖屏或切到背景時先不要標成已響，回到前景再用時間戳補響。
+    if (!T.alarmPending(rest, now) || document.visibilityState === 'hidden') return;
+    rest.fired = true;
+    writeJson(KEY_REST, rest);
+    try { alarm(rest); } catch (err) {}
+    setTimeout(showRest, 3200);
   }
   function adjustRest(delta) {
     var rest = readJson(KEY_REST, null);
@@ -480,33 +620,119 @@
     rest.total = Math.max(rest.total, rest.endAt - now);
     rest.fired = rest.endAt <= now;
     writeJson(KEY_REST, rest);
+    if (rest.fired) clearScheduled();
+    else scheduleBeep(rest.endAt);
     showRest();
   }
   function skipRest() {
+    clearScheduled();
     localStorage.removeItem(KEY_REST);
     showRest();
   }
+  // 必須在使用者點擊當下建立並 resume，iOS Safari 才准之後用 Web Audio 出聲。
   function unlockAudio() {
     var Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
-    if (!audio) audio = new Ctx();
-    if (audio.state === 'suspended') audio.resume();
+    try {
+      if (!audio) audio = new Ctx();
+      if (audio.state === 'suspended') audio.resume();
+      if (!keepAlive) {
+        var osc = audio.createOscillator();
+        var gain = audio.createGain();
+        gain.gain.value = 0.00001;
+        osc.frequency.value = 1;
+        osc.connect(gain).connect(audio.destination);
+        osc.start();
+        keepAlive = osc;
+      }
+    } catch (err) {}
   }
-  function alarm() {
-    if (navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 300]);
+  function clearScheduled() {
+    scheduledNodes.forEach(function (node) { try { node.stop(); } catch (err) {} });
+    scheduledNodes = [];
+    scheduledEnd = 0;
+  }
+  function tone(when, track) {
     if (!audio) return;
-    [0, 0.25, 0.5].forEach(function (offset) {
+    [0, 0.26, 0.52].forEach(function (offset, i) {
       var osc = audio.createOscillator();
       var gain = audio.createGain();
-      var at = audio.currentTime + offset;
-      osc.frequency.value = 880;
+      var at = when + offset;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(i === 2 ? 1175 : 880, at);
       gain.gain.setValueAtTime(0.0001, at);
-      gain.gain.exponentialRampToValueAtTime(0.4, at + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.45, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.2);
       osc.connect(gain).connect(audio.destination);
       osc.start(at);
-      osc.stop(at + 0.2);
+      osc.stop(at + 0.22);
+      if (track) scheduledNodes.push(osc);
     });
+  }
+  function scheduleBeep(endAt) {
+    clearScheduled();
+    if (!audio) return;
+    var delay = (endAt - Date.now()) / 1000;
+    if (!(delay > 0.05)) return;
+    try {
+      tone(audio.currentTime + delay, true);
+      scheduledEnd = endAt;
+    } catch (err) { scheduledEnd = 0; }
+  }
+  function playBeepNow() {
+    if (!audio) return;
+    var start = function () { try { tone(audio.currentTime + 0.02, false); } catch (err) {} };
+    if (audio.state === 'suspended') {
+      var pending = audio.resume();
+      if (pending && pending.then) pending.then(start, start);
+      else start();
+    } else start();
+  }
+  function vibrate() {
+    try {
+      if (typeof navigator.vibrate === 'function') navigator.vibrate([350, 100, 350, 100, 500]);
+    } catch (err) {}
+  }
+  function flash() {
+    var node = $('rest-flash');
+    var sheet = $('rest');
+    if (sheet) {
+      sheet.classList.remove('is-alert');
+      void sheet.offsetWidth;
+      sheet.classList.add('is-alert');
+    }
+    if (!node) return;
+    node.hidden = false;
+    node.classList.remove('is-on');
+    void node.offsetWidth;
+    node.classList.add('is-on');
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(function () {
+      node.hidden = true;
+      node.classList.remove('is-on');
+    }, 1500);
+  }
+  function alarm(rest) {
+    vibrate();
+    flash();
+    var due = scheduledEnd && Math.abs(scheduledEnd - rest.endAt) < 80;
+    var suspended = !!(audio && audio.state === 'suspended');
+    if (!due || alertOnVisible || suspended) {
+      clearScheduled();
+      playBeepNow();
+    }
+    alertOnVisible = false;
+  }
+  function onReturn() {
+    var rest = readJson(KEY_REST, null);
+    if (rest && T.alarmPending(rest, Date.now())) alertOnVisible = true;
+    if (audio && audio.state === 'suspended') {
+      var pending = audio.resume();
+      if (pending && pending.catch) pending.catch(function () {});
+    }
+    showRest();
+    flush();
+    if (rest) keepAwake();
   }
 
   /* ---------- 螢幕常亮 ---------- */
@@ -561,11 +787,19 @@
     $('picker-input').addEventListener('input', paintPicker);
     $('picker-form').addEventListener('submit', function (e) { e.preventDefault(); choose($('picker-input').value); });
     $('picker-cancel').addEventListener('click', closePicker);
+    $('done-ok').addEventListener('click', closeDone);
+    $('done-modal').addEventListener('click', function (e) {
+      if (e.target === $('done-modal')) closeDone();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && $('done-modal') && !$('done-modal').hidden) closeDone();
+    });
+    document.addEventListener('pointerdown', function () { unlockAudio(); }, { passive: true });
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState !== 'visible') return;
-      showRest();
-      flush();
-      if (readJson(KEY_REST, null)) keepAwake();
+      if (document.visibilityState === 'visible') onReturn();
+    });
+    window.addEventListener('pageshow', function (e) {
+      if (e.persisted) onReturn();
     });
     window.addEventListener('online', flush);
     setInterval(function () { if (queue().length) flush(); }, 30000);

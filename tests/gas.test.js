@@ -28,8 +28,9 @@ const set = { op: 'log', id: 'x1', date: '2026-12-08', day: 'Day B', exercise: '
 assert.strictEqual(g.post(set).result, 'success');
 assert.strictEqual(g.post({ ops: [Object.assign({}, set, { reps: 10 })] }).done[0].updated, true);
 assert.strictEqual(g.sheets['紀錄'].data.length, 2);
-assert.deepStrictEqual(g.sheets['紀錄'].data[0], ['日期', '課表', '動作', '第幾組', '重量', '單位', '每邊', '次數', '時間戳', '備註', 'ID']);
+assert.deepStrictEqual(g.sheets['紀錄'].data[0], ['日期', '課表', '動作', '第幾組', '重量', '單位', '每邊', '次數', '時間戳', '備註', 'ID', '實際順序']);
 assert.deepStrictEqual(g.sheets['紀錄'].data[1].slice(0, 8), ['2026-12-08', 'Day B', '划船（公斤機）', 1, 35, 'kg', '否', 10]);
+assert.strictEqual(g.sheets['紀錄'].data[1][11], '', '舊客戶端沒送 order 就留白');
 res = g.get({ date: '2026-12-08' });
 assert.strictEqual(res.logged.length, 1);
 assert.strictEqual(res.logged[0].reps, 10);
@@ -90,5 +91,38 @@ g3.post({ op: 'log', id: 'a', date: '2026-12-08', exercise: '腿推機', set: 1,
 const r3 = g3.post({ op: 'log', id: 'b', date: '2026-12-08', exercise: '腿推機', set: 2, weight: 1, unit: 'lb', reps: 1 });
 assert.ok(!r3.done[0].error, r3.done[0].error);
 assert.strictEqual(g3.sheets['紀錄'].data.length, 3);
+
+// 說明要提到實際順序；舊的說明分頁會補上一列，不會整頁洗掉，也不會重複補
+assert.ok(g.sheets['說明'].data.map(r => String(r[0])).join('\n').includes('實際順序'));
+const g4 = loadGas();
+g4.get({});
+g4.sheets['說明'].data = [['給 Luna：怎麼寫菜單'], ['舊的說明']];
+g4.get({});
+const helpText = g4.sheets['說明'].data.map(r => String(r[0])).join('\n');
+assert.ok(helpText.includes('實際順序'));
+assert.ok(helpText.includes('舊的說明'));
+const helpRows = g4.sheets['說明'].data.length;
+g4.get({});
+assert.strictEqual(g4.sheets['說明'].data.length, helpRows);
+
+// 舊「紀錄」沒有「實際順序」欄：補在最後，既有列不位移；沒帶 order 的更新不把已寫的順序清掉
+const g5 = loadGas();
+g5.get({});
+const log5 = g5.sheets['紀錄'];
+log5.data = [
+  ['日期', '課表', '動作', '第幾組', '重量', '單位', '每邊', '次數', '時間戳', '備註', 'ID'],
+  ['2026-12-01', 'Day A', '腿推機', 1, 200, 'lb', '否', 10, '2026-12-01 10:00:00', '備', 'legacy-1']
+];
+const posted = g5.post({ op: 'log', id: 'n1', date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 1, weight: 35, unit: 'kg', reps: 9, order: 2 });
+assert.ok(!posted.done[0].error, posted.done[0].error);
+assert.strictEqual(log5.data[0][11], '實際順序');
+assert.deepStrictEqual(log5.data[1].slice(0, 11), ['2026-12-01', 'Day A', '腿推機', 1, 200, 'lb', '否', 10, '2026-12-01 10:00:00', '備', 'legacy-1']);
+assert.strictEqual(log5.data[2][2], '划船（公斤機）');
+assert.strictEqual(log5.data[2][11], 2);
+g5.post({ op: 'log', id: 'n1', date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 1, weight: 40, unit: 'kg', reps: 8 });
+const recs5 = g5.get({ action: 'records' }).records;
+assert.strictEqual(recs5.filter(r => r.id === 'legacy-1')[0].order, null);
+assert.strictEqual(recs5.filter(r => r.id === 'n1')[0].order, 2);
+assert.strictEqual(recs5.filter(r => r.id === 'n1')[0].weight, 40);
 
 console.log('gas ok');

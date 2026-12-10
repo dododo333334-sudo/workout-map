@@ -9,8 +9,10 @@ var MENU_SHEET = '菜單';
 var LOG_SHEET = '紀錄';
 var HELP_SHEET = '說明';
 var MENU_HEAD = ['日期', '課表', '順序', '動作', '組數', '目標次數', '建議重量', '單位', '每邊', '休息秒數', '備註'];
-// 前 8 欄給人看；時間戳、備註、ID 放最後，ID 用來修改或撤銷同一組。
-var LOG_HEAD = ['日期', '課表', '動作', '第幾組', '重量', '單位', '每邊', '次數', '時間戳', '備註', 'ID'];
+// 前 8 欄給人看；時間戳、備註、ID 放後面，ID 用來修改或撤銷同一組。
+// 「實際順序」加在最後，舊表補欄時不會把既有欄位往右推。
+var LOG_HEAD = ['日期', '課表', '動作', '第幾組', '重量', '單位', '每邊', '次數', '時間戳', '備註', 'ID', '實際順序'];
+var ORDER_HELP = '「紀錄」的「實際順序」由網頁自動寫入：1 是 Adam 這天第一個開始做的動作，2 是第二個（同一動作每一組相同）。跟「菜單」的建議順序不一定一樣，可以用來判斷實際訓練順序和強度。舊紀錄沒有這欄也沒關係，請不要改它。';
 var TZ = 'Asia/Taipei';
 
 // 初始菜單：照 workout-map 最近一次實際用的機器和重量；Luna 之後直接改或往下加。
@@ -33,7 +35,7 @@ var HELP_ROWS = [
   ['1. 到「菜單」分頁，在最後一列下面新增，一列一個動作。舊菜單不用刪，網頁會依日期挑。欄位用第一列的標題對應，順序可以換，但標題文字請照下面寫。'],
   ['2. 日期：計畫哪天練，格式 2026-12-10。同一天的動作日期要一樣。日期空白的列網頁會略過。'],
   ['3. 課表：Day A、Day B、Day C 或自訂名稱，例如「全身」。'],
-  ['4. 順序：1、2、3…，只是建議順序。Adam 可以照任何順序做，也可以臨時換機器或加動作。'],
+  ['4. 順序：1、2、3…，只是建議順序。Adam 可以照任何順序做，也可以臨時換機器或加動作。他實際先做哪個，會記在「紀錄」的「實際順序」。'],
   ['5. 動作：用網頁訓練紀錄裡一模一樣的機器名稱，例如「划船（公斤機）」「寬握 Cable 下拉」。不同機器分開寫，網頁才對得到「上次」的成績。'],
   ['6. 組數：數字，例如 3。'],
   ['7. 目標次數：文字，例如 10-12 或 12，網頁照原樣顯示，預設次數用第一個數字。'],
@@ -44,6 +46,7 @@ var HELP_ROWS = [
   ['12. 備註：給 Adam 的提醒。'],
   [''],
   ['「紀錄」分頁由網頁自動寫入，一列一組，記的是 Adam 實際做的動作、重量、單位和次數（包含臨時換的機器）。log.js 的舊紀錄也已搬進來（ID 開頭是 legacy-）。請不要改「ID」欄。'],
+  [ORDER_HELP],
   ['網頁：https://dododo333334-sudo.github.io/workout-map/#today']
 ];
 
@@ -74,11 +77,7 @@ function ensureSheets_(ss) {
     log.getRange(2, 9, lr, 1).setNumberFormat('@');
     log.setFrozenRows(1);
   }
-  var help = ss.getSheetByName(HELP_SHEET);
-  if (!help) {
-    help = ss.insertSheet(HELP_SHEET);
-    help.getRange(1, 1, HELP_ROWS.length, 1).setValues(HELP_ROWS);
-  }
+  ensureHelp_(ss);
   var blank = ss.getSheetByName('工作表1') || ss.getSheetByName('Sheet1');
   if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(blank);
   return { menu: menu, log: log };
@@ -136,13 +135,37 @@ function doPost(e) {
   }
 }
 
+function ensureHelp_(ss) {
+  var help = ss.getSheetByName(HELP_SHEET);
+  if (!help) {
+    help = ss.insertSheet(HELP_SHEET);
+    help.getRange(1, 1, HELP_ROWS.length, 1).setValues(HELP_ROWS);
+    return help;
+  }
+  var n = help.getLastRow();
+  if (n < 1) {
+    help.getRange(1, 1, HELP_ROWS.length, 1).setValues(HELP_ROWS);
+    return help;
+  }
+  var blob = help.getRange(1, 1, n, 1).getValues().map(function (r) { return String(r[0] || ''); }).join('\n');
+  if (blob.indexOf('實際順序') < 0) help.getRange(n + 1, 1).setValues([[ORDER_HELP]]);
+  return help;
+}
+
 function logColumns_(log) {
-  var names = headerIndex_(log).names;
+  var names = headerIndex_(log).names.slice();
+  while (names.length && !names[names.length - 1]) names.pop();
+  var missing = [];
+  LOG_HEAD.forEach(function (h) { if (names.indexOf(h) < 0) missing.push(h); });
+  if (missing.length) {
+    log.getRange(1, names.length + 1, 1, missing.length).setValues([missing]);
+    missing.forEach(function (h) { names.push(h); });
+  }
   var col = {};
   LOG_HEAD.forEach(function (h) { col[h] = names.indexOf(h); });
   if (names.indexOf('單邊') >= 0 && col['每邊'] < 0) col['每邊'] = names.indexOf('單邊');
   if (col['ID'] < 0 || col['動作'] < 0 || col['日期'] < 0) throw new Error('「紀錄」第一列要有「日期」「動作」「ID」欄');
-  return { col: col, width: Math.max(names.length, LOG_HEAD.length) };
+  return { col: col, width: Math.max(names.length, 1) };
 }
 
 function applyOp_(log, op) {
@@ -173,6 +196,11 @@ function applyOp_(log, op) {
   if (!row) put('時間戳', stamp_(op.at ? new Date(op.at) : new Date()));
   put('備註', op.note || '');
   put('ID', String(op.id));
+  // 舊版網頁不送 order：新列留白，更新時保留已經寫過的實際順序。
+  if (op.order != null && op.order !== '') {
+    var orderNum = Number(op.order);
+    if (isFinite(orderNum) && orderNum > 0) put('實際順序', orderNum);
+  }
   var target = row || log.getLastRow() + 1;
   if (target > log.getMaxRows()) {
     log.insertRowsAfter(log.getMaxRows(), 500);
@@ -255,11 +283,14 @@ function readLog_(sheet) {
   return sheet.getRange(2, 1, n, lc.width).getValues().map(function (r) {
     var get = function (h) { var i = lc.col[h]; return i >= 0 && r[i] != null ? r[i] : ''; };
     var w = get('重量');
+    var orderRaw = get('實際順序');
+    var orderNum = Number(orderRaw);
     return {
       date: isoOf_(get('日期')), day: String(get('課表')), exercise: String(get('動作')).trim(), set: Number(get('第幾組')) || 1,
       weight: w === '' || !isFinite(Number(w)) ? null : Number(w), unit: unitOf_(String(get('單位'))) || 'lb',
       perSide: yesNo_(String(get('每邊'))) === true, reps: Number(get('次數')) || 0,
-      at: String(get('時間戳')), note: String(get('備註')), id: String(get('ID'))
+      at: String(get('時間戳')), note: String(get('備註')), id: String(get('ID')),
+      order: orderRaw === '' || !isFinite(orderNum) || !(orderNum > 0) ? null : orderNum
     };
   }).filter(function (r) { return r.date && r.exercise && r.id; });
 }
