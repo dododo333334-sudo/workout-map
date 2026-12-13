@@ -81,19 +81,28 @@
     return e;
   }
 
+  // 中三角和臀中肌露在外面的只有一條，放大可點範圍（透明，不影響上色）。
+  var HIT_PATHS = {
+    'delt-side': 'M63,68 C48,71 38,80 37,96 C36,106 37,114 39,121 C41,114 43,106 46,98 C50,86 56,76 63,70 Z',
+    'glute-med': 'M62,214 C66,200 78,195 93,197 L93,208 C82,208 72,213 64,227 Z'
+  };
+
   function buildFigure(svg, regions, decor, lines, label) {
     svg.setAttribute('viewBox', '22 2 156 434');
-    svg.setAttribute('role', 'img');
+    svg.setAttribute('role', 'group');
     svg.setAttribute('aria-label', label + '肌群圖');
     var halves = [el('g', {}), el('g', { transform: 'translate(200,0) scale(-1,1)' })];
     halves.forEach(function (g) {
       g.appendChild(el('path', { d: SILHOUETTE + ' Z', class: 'body-fill' }));
       decor.forEach(function (d) { g.appendChild(el('path', { d: d, class: 'decor' })); });
       Object.keys(regions).forEach(function (id) {
-        var p = el('path', { d: regions[id], class: 'muscle', 'data-muscle': id });
+        var p = el('path', { d: regions[id], class: 'muscle', 'data-muscle': id, tabindex: '0', role: 'button', 'aria-label': REGION_NAMES[id] + '，看相關動作' });
         var t = el('title', {}); t.textContent = REGION_NAMES[id];
         p.appendChild(t);
         g.appendChild(p);
+      });
+      Object.keys(HIT_PATHS).forEach(function (id) {
+        if (regions[id]) g.appendChild(el('path', { d: HIT_PATHS[id], class: 'muscle-hit', 'data-muscle': id, 'aria-hidden': 'true' }));
       });
       lines.forEach(function (d) { g.appendChild(el('path', { d: d, class: 'line' })); });
       g.appendChild(el('path', { d: SILHOUETTE, class: 'outline' }));
@@ -164,7 +173,7 @@
 
   function updateInfo() {
     var info = $('#muscle-info');
-    if (!state.muscle) { info.textContent = '點圖上的肌肉可以看名稱'; info.classList.remove('active'); return; }
+    if (!state.muscle) { info.textContent = '點肌肉看相關動作，再點動作看容量折線圖'; info.classList.remove('active'); return; }
     var day = DAYS[state.day];
     var p = [], s = [];
     day.exercises.forEach(function (ex) {
@@ -196,11 +205,15 @@
       tabs.appendChild(b);
     });
 
-    document.querySelectorAll('.muscle').forEach(function (p) {
-      p.addEventListener('click', function () {
-        var id = p.getAttribute('data-muscle');
-        state.muscle = state.muscle === id ? null : id;
+    document.querySelectorAll('.muscle, .muscle-hit').forEach(function (p) {
+      var open = function () {
+        state.muscle = p.getAttribute('data-muscle');
         render(); updateInfo();
+        if (window.WMMuscleSheet) window.WMMuscleSheet.open(state.muscle);
+      };
+      p.addEventListener('click', open);
+      p.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
       });
     });
     $('#show-all').addEventListener('click', function () { state.ex = -1; render(); updateInfo(); });

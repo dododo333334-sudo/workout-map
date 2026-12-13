@@ -15,17 +15,31 @@
 
   <div class="sticky-bar">
     <nav class="view-switch" role="tablist" aria-label="選擇頁面">
-      <button type="button" class="view-tab" id="view-map" role="tab" aria-selected="true" aria-controls="panel-map">肌群圖</button>
-      <button type="button" class="view-tab" id="view-today" role="tab" aria-selected="false" aria-controls="panel-today">今日訓練</button>
-      <button type="button" class="view-tab" id="view-log" role="tab" aria-selected="false" aria-controls="panel-log">訓練紀錄</button>
-    </nav>
-    <nav class="log-modes" id="log-modes" role="tablist" aria-label="訓練紀錄的排法" hidden>
-      <button type="button" class="view-tab" id="mode-date" role="tab" aria-selected="true" aria-controls="panel-log">依日期</button>
-      <button type="button" class="view-tab" id="mode-exercise" role="tab" aria-selected="false" aria-controls="panel-log">依動作</button>
+      <button type="button" class="view-tab" id="view-today" role="tab" aria-selected="true" aria-controls="panel-today">今日訓練</button>
+      <button type="button" class="view-tab" id="view-map" role="tab" aria-selected="false" aria-controls="panel-map">肌群圖</button>
     </nav>
   </div>
 
-  <div id="panel-map" role="tabpanel" aria-labelledby="view-map">
+  <div id="panel-today" role="tabpanel" aria-labelledby="view-today">
+    <div class="today-dates">
+      <button type="button" class="today-step" id="today-prev" aria-label="上一次菜單">‹</button>
+      <label class="today-current">
+        <span class="today-date" id="today-date">—</span>
+        <span class="today-day" id="today-day"></span>
+        <select id="today-pick" class="today-pick" aria-label="選擇菜單日期"></select>
+      </label>
+      <button type="button" class="today-step" id="today-next" aria-label="下一次菜單">›</button>
+    </div>
+    <div id="today-error" class="today-error" role="alert" hidden>
+      <span id="today-error-text"></span>
+      <button type="button" id="today-retry" class="today-retry">重試</button>
+    </div>
+    <button type="button" id="today-sync" class="today-sync"></button>
+    <ol id="today-list" class="today-list"></ol>
+    <button type="button" id="today-add-ex" class="tx-add today-add-ex" hidden>＋ 加一個動作</button>
+    <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」。</p>
+  </div>
+  <div id="panel-map" role="tabpanel" aria-labelledby="view-map" hidden>
     <nav id="tabs" class="tabs" role="tablist" aria-label="選擇訓練日"></nav>
     <p id="day-title" class="day-title"></p>
     <p id="day-note" class="note" hidden></p>
@@ -50,38 +64,25 @@
           <button id="show-all" type="button" class="show-all" hidden>顯示全部</button>
         </div>
         <ul id="exercises" class="exercises"></ul>
-        <p class="hint">點動作只看它練到的肌群，再點一次回到整天。</p>
+        <p class="hint">點圖上的肌肉看相關動作，再點動作看容量折線圖。點下面的動作只看它練到的肌群，再點一次回到整天。</p>
       </div>
     </section>
   </div>
-
-  <div id="panel-log" role="tabpanel" aria-labelledby="view-log" hidden>
-    <h2 class="log-title">訓練紀錄</h2>
-    <p id="log-summary" class="day-title" hidden></p>
-    <p id="log-hint" class="hint" hidden></p>
-    <div id="log-root"></div>
-    <p class="hint log-how">「今日訓練」記下的每一組會自動出現在這裡。舊紀錄在 log.js。</p>
-  </div>
-  <div id="panel-today" role="tabpanel" aria-labelledby="view-today" hidden>
-    <div class="today-dates">
-      <button type="button" class="today-step" id="today-prev" aria-label="上一次菜單">‹</button>
-      <label class="today-current">
-        <span class="today-date" id="today-date">—</span>
-        <span class="today-day" id="today-day"></span>
-        <select id="today-pick" class="today-pick" aria-label="選擇菜單日期"></select>
-      </label>
-      <button type="button" class="today-step" id="today-next" aria-label="下一次菜單">›</button>
-    </div>
-    <div id="today-error" class="today-error" role="alert" hidden>
-      <span id="today-error-text"></span>
-      <button type="button" id="today-retry" class="today-retry">重試</button>
-    </div>
-    <button type="button" id="today-sync" class="today-sync"></button>
-    <ol id="today-list" class="today-list"></ol>
-    <button type="button" id="today-add-ex" class="tx-add today-add-ex" hidden>＋ 加一個動作</button>
-    <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」。</p>
-  </div>
 </main>
+
+<div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <button type="button" id="sheet-back" class="sheet-back" hidden></button>
+      <div class="sheet-titles">
+        <h2 id="sheet-title" class="sheet-title"></h2>
+        <p id="sheet-sub" class="sheet-sub"></p>
+      </div>
+      <button type="button" id="sheet-close" class="sheet-close" aria-label="關閉">✕</button>
+    </div>
+    <div id="sheet-body" class="sheet-body"></div>
+  </div>
+</div>
 
 <div id="rest-flash" class="rest-flash" hidden></div>
 <div id="rest" class="rest" role="timer" aria-live="polite" hidden>
@@ -126,6 +127,6 @@
 <script src="log.js"></script>
 <script src="train-core.js"></script>
 <script src="train.js"></script>
-<script src="log-ui.js"></script>
+<script src="muscle-sheet.js"></script>
 </body>
 </html>
