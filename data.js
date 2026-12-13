@@ -52,10 +52,12 @@ window.DAYS = [
     ]
   },
   {
-    id: 'C', tab: 'Day C', title: '週四 · 有氧',
-    note: '11/29（日）有 6K 比賽，賽前兩天（11/27、11/28）不練腿。',
+    id: 'C', tab: 'Day C', title: '週四 · 全身補強',
     exercises: [
-      { name: '跑步機 Zone 2', sets: '5–6 公里', primary: ['股四頭', '腿後肌群', '臀大肌', '小腿腓腸肌'], secondary: ['核心（腹直肌、腹斜肌、豎脊肌）'] }
+      { name: '腿推機', sets: '3×10–12', primary: ['股四頭', '臀大肌'], secondary: ['內收肌', '腿後肌群'] },
+      { name: '器械斜躺肩推（插銷）', sets: '3×8–10', primary: ['前三角'], secondary: ['中三角', '肱三頭'] },
+      { name: '坐姿划船機（插銷）', sets: '3×10–12', primary: ['背闊肌', '菱形肌', '斜方肌中下部'], secondary: ['後三角', '肱二頭'] },
+      { name: '腿伸屈機', sets: '2×12–15', primary: ['股四頭'], secondary: [] }
     ]
   }
 ];
