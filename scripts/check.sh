@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 
 status=0
 node scripts/checks/wm_lint.js || status=$?
+node scripts/checks/actions.js || status=$?
 python3 scripts/checks/dead_code.py . || status=$?
 # Deleted features stay deleted: these names must not come back in JS/Markdown.
 if grep -rn --exclude-dir=.git --include='*.js' --include='*.md' -e 'log-ui' -e '訓練紀錄分頁' .; then

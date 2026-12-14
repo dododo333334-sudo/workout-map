@@ -94,18 +94,26 @@ function doGet(e) {
     if (p.action === 'records') return json_({ result: 'success', records: records });
     var dates = menuDates_(menu);
     if (p.action === 'dates') return json_({ result: 'success', dates: dates, today: today });
-    var date = p.date && isIso_(p.date) ? p.date : pickDate_(dates, today);
-    var items = menu.filter(function (m) { return m.date === date; });
-    items.sort(function (a, b) { return a.order - b.order; });
-    var names = items.map(function (m) { return m.exercise; });
-    return json_({
-      result: 'success', today: today, date: date, dates: dates, items: items,
-      logged: records.filter(function (r) { return r.date === date; }),
-      last: lastResults_(records, names, date)
-    });
+    // 'menu'（或沒有 action）就是讀當天菜單；其他 action 一律明確報錯，不要靜靜回菜單。
+    // train.js 用的 action 都要在這裡出現，scripts/checks/actions.js 會對照，少了就讓 check.sh 失敗。
+    if (p.action === 'menu' || !p.action) return json_(menuResponse_(menu, records, dates, today, p));
+    return json_({ result: 'error', error: '不認得的動作：' + p.action });
   } catch (err) {
     return json_({ result: 'error', error: '讀取失敗：' + err.message });
   }
+}
+
+// 讀當天菜單：挑日期、列出該天動作、當天已記的組、上次成績。
+function menuResponse_(menu, records, dates, today, p) {
+  var date = p.date && isIso_(p.date) ? p.date : pickDate_(dates, today);
+  var items = menu.filter(function (m) { return m.date === date; });
+  items.sort(function (a, b) { return a.order - b.order; });
+  var names = items.map(function (m) { return m.exercise; });
+  return {
+    result: 'success', today: today, date: date, dates: dates, items: items,
+    logged: records.filter(function (r) { return r.date === date; }),
+    last: lastResults_(records, names, date)
+  };
 }
 
 function doPost(e) {
@@ -271,7 +279,8 @@ function readMenu_(sheet) {
       weight: weight === '' || !isFinite(Number(weight)) ? null : Number(weight),
       unit: unitOf_(text(cell(r, 'unit'))),
       perSide: yesNo_(text(cell(r, 'perSide'))),
-      rest: rest > 0 ? Math.round(rest) : 90, note: text(cell(r, 'note')), extra: extra
+      rest: rest > 0 ? Math.round(rest) : 90, // 空白用預設 90；跟 train-core.js 的 DEFAULTS.rest 保持一致，gas.test.js 會綁住（Code.gs 不能 import）
+      note: text(cell(r, 'note')), extra: extra
     };
   }).filter(function (m) { return m.date && m.exercise; });
 }

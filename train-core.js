@@ -2,6 +2,12 @@
 (function (root) {
   'use strict';
 
+  // 預設值集中在這裡：新增動作的組數、組間休息、沒填單位時的單位。
+  // Code.gs 不能 import，後端空白休息秒數的 90 要跟 DEFAULTS.rest 保持一致，gas.test.js 會綁住。
+  var DEFAULTS = { rest: 90, sets: 3, unit: 'lb' };
+  // 重量／次數輸入的長度上限（跟預設值分開，不要混在一起）。
+  var INPUT_LIMITS = { weightWhole: 4, weightFrac: 2, reps: 3 };
+
   // 剩下幾毫秒。用結束時間算，不靠每秒累加，鎖屏或切到背景回來也準。
   function remainingMs(endAt, now) {
     return Math.max(0, endAt - now);
@@ -73,7 +79,7 @@
   function loadSetup(card, last) {
     var first = last && last.sets[0];
     return {
-      unit: card.unitEdit || card.unit || (first && first.unit) || 'lb',
+      unit: card.unitEdit || card.unit || (first && first.unit) || DEFAULTS.unit,
       perSide: card.perSideEdit != null ? card.perSideEdit : card.perSide != null ? card.perSide : !!(first && first.perSide)
     };
   }
@@ -92,14 +98,14 @@
       };
     });
     (edits.added || []).forEach(function (a) {
-      cards.push({ key: a.key, planned: '', name: rename[a.key] || a.name, sets: 3, reps: '', rest: 90, weight: null,
+      cards.push({ key: a.key, planned: '', name: rename[a.key] || a.name, sets: DEFAULTS.sets, reps: '', rest: DEFAULTS.rest, weight: null,
         unit: '', perSide: null, note: '', extra: [], day: a.day || '', added: true });
     });
     var names = cards.map(function (c) { return c.name; });
     (logged || []).forEach(function (r) {
       if (names.indexOf(r.exercise) >= 0) return;
       names.push(r.exercise);
-      cards.push({ key: 'o:' + r.exercise, planned: '', name: r.exercise, sets: 1, reps: '', rest: 90, weight: null,
+      cards.push({ key: 'o:' + r.exercise, planned: '', name: r.exercise, sets: 1, reps: '', rest: DEFAULTS.rest, weight: null,
         unit: r.unit, perSide: r.perSide, note: '', extra: [], day: r.day, added: true });
     });
     cards.forEach(function (c) {
@@ -140,14 +146,37 @@
   function sanitizeWeight(value) {
     var s = String(value == null ? '' : value).replace(/,/g, '.').replace(/[^\d.]/g, '');
     var dot = s.indexOf('.');
-    if (dot < 0) return s.slice(0, 4);
-    var whole = s.slice(0, dot).slice(0, 4);
-    var frac = s.slice(dot + 1).replace(/\./g, '').slice(0, 2);
+    if (dot < 0) return s.slice(0, INPUT_LIMITS.weightWhole);
+    var whole = s.slice(0, dot).slice(0, INPUT_LIMITS.weightWhole);
+    var frac = s.slice(dot + 1).replace(/\./g, '').slice(0, INPUT_LIMITS.weightFrac);
     return whole + '.' + frac;
   }
 
   function sanitizeReps(value) {
-    return String(value == null ? '' : value).replace(/\D/g, '').slice(0, 3);
+    return String(value == null ? '' : value).replace(/\D/g, '').slice(0, INPUT_LIMITS.reps);
+  }
+
+  // 點「完成」時的次數／重量驗證：次數一定要大於 0，重量空白或小數點一個都算沒填，填了就要是數字。
+  function parseSetInput(rawWeight, rawReps) {
+    var reps = Number(rawReps);
+    if (!(reps > 0)) return { error: '請先填次數' };
+    var weight = rawWeight === '' || rawWeight === '.' ? '' : Number(rawWeight);
+    if (weight !== '' && !isFinite(weight)) return { error: '重量請填數字' };
+    return { weight: weight, reps: reps };
+  }
+
+  // 伺服器上的紀錄加上還沒送出的佇列，得到每一組目前的狀態。
+  // key 是「動作|第幾組」：log 蓋掉同組舊的，delete 只有 id 對得上才拿掉，不同日期的佇列不影響。
+  function setRecords(logged, queue, date) {
+    var map = {};
+    (logged || []).forEach(function (r) { map[r.exercise + '|' + r.set] = r; });
+    (queue || []).forEach(function (op) {
+      if (op.date !== date) return;
+      var key = op.exercise + '|' + op.set;
+      if (op.op === 'log') map[key] = op;
+      else if (op.op === 'delete' && map[key] && map[key].id === op.id) delete map[key];
+    });
+    return map;
   }
 
   // 橘色標籤上的教練處方。重量、單位、每邊用菜單上的，不用 Adam 臨時切的單位。
@@ -288,11 +317,13 @@
   }
 
   var api = {
+    DEFAULTS: DEFAULTS, INPUT_LIMITS: INPUT_LIMITS,
     remainingMs: remainingMs, shiftEnd: shiftEnd, clockText: clockText, firstNumber: firstNumber,
     queueAdd: queueAdd, queueDrop: queueDrop, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,
     loadSetup: loadSetup, buildCards: buildCards, prefill: prefill,
     formatLast: formatLast, dayCode: dayCode, recordsToSessions: recordsToSessions,
-    sanitizeWeight: sanitizeWeight, sanitizeReps: sanitizeReps, coachLabel: coachLabel,
+    sanitizeWeight: sanitizeWeight, sanitizeReps: sanitizeReps, parseSetInput: parseSetInput,
+    setRecords: setRecords, coachLabel: coachLabel,
     assignOrder: assignOrder, sessionSummary: sessionSummary, summaryLine: summaryLine,
     alarmPending: alarmPending
   };

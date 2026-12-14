@@ -30,6 +30,22 @@ const sent = q.slice();
 q = T.queueAdd(q, { id: 'b', op: 'log', v: 4 });
 assert.deepStrictEqual(T.queueDrop(q, sent).map(x => x.id + x.v), ['b4']);
 
+// 伺服器紀錄 + 離線佇列 = 每一組目前的狀態
+const logged = [{ exercise: '腿推機', set: 1, id: 's1', weight: 270, unit: 'lb', reps: 10 }];
+const day = '2026-12-08';
+const del = { op: 'delete', id: 's1', date: day, exercise: '腿推機', set: 1 };
+const relog = { op: 'log', id: 's2', date: day, exercise: '腿推機', set: 1, weight: 270, unit: 'lb', reps: 8 };
+assert.deepStrictEqual(T.setRecords(logged, [del], day), {}, '記了又撤銷：同 id 的 delete 拿掉那組');
+assert.deepStrictEqual(T.setRecords(logged, [del, relog], day)['腿推機|1'], relog, '撤銷後又重記：delete 後的 log 回來');
+assert.strictEqual(T.setRecords(logged, [{ op: 'log', id: 's3', date: day, exercise: '腿推機', set: 1, weight: 270, unit: 'lb', reps: 8 }], day)['腿推機|1'].reps, 8, '同一組編輯：後面的 log 蓋掉前面的');
+assert.deepStrictEqual(T.setRecords(logged, [{ op: 'delete', id: 'other', date: day, exercise: '腿推機', set: 1 }], day), { '腿推機|1': logged[0] }, 'delete 的 id 對不上：伺服器紀錄留著');
+assert.deepStrictEqual(T.setRecords(logged, [del], '2026-12-09'), { '腿推機|1': logged[0] }, '不同日期的佇列不影響今天');
+
+// 預設值集中：新增動作 3 組、休息 90 秒
+assert.deepStrictEqual(T.DEFAULTS, { rest: 90, sets: 3, unit: 'lb' });
+assert.strictEqual(T.buildCards([], { added: [{ key: 'x1', name: '器械捲腹' }] }, [])[0].sets, 3);
+assert.strictEqual(T.buildCards([], { added: [{ key: 'x1', name: '器械捲腹' }] }, [])[0].rest, 90);
+
 // 上次成績：從 log.js 找，熱身組不算
 const log = [
   { date: '2026-12-02', day: 'A', exercises: [{ machine: '腿推機', sets: [{ weight: 270, unit: 'lb', reps: [9, 8, 7] }] }] },
@@ -91,6 +107,14 @@ assert.strictEqual(T.sanitizeWeight(null), '');
 assert.strictEqual(T.sanitizeReps('12'), '12');
 assert.strictEqual(T.sanitizeReps('8a'), '8');
 assert.strictEqual(T.sanitizeReps('1000'), '100');
+
+// 點「完成」時的驗證：次數一定要填，重量空白算沒填，填了就要是數字
+assert.deepStrictEqual(T.parseSetInput('270', '10'), { weight: 270, reps: 10 });
+assert.deepStrictEqual(T.parseSetInput('', '10'), { weight: '', reps: 10 });
+assert.deepStrictEqual(T.parseSetInput('.', '10'), { weight: '', reps: 10 });
+assert.deepStrictEqual(T.parseSetInput('270', ''), { error: '請先填次數' });
+assert.deepStrictEqual(T.parseSetInput('270', '0'), { error: '請先填次數' });
+assert.deepStrictEqual(T.parseSetInput('abc', '10'), { error: '重量請填數字' });
 
 // 教練建議寫在原本的橘色標籤：重量 × 組數 × 次數
 assert.strictEqual(T.coachLabel({ weight: 35, unit: 'lb', perSide: false, sets: 3, reps: '8-10' }), '教練建議 35 lb × 3 組 × 8-10 下');

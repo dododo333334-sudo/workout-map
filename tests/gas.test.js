@@ -1,6 +1,7 @@
 // 試算表後端的測試：node tests/gas.test.js
 const assert = require('assert');
 const { loadGas } = require('./gas-mock');
+const T = require('../train-core.js');
 
 const g = loadGas();
 let res = g.get({ action: 'dates', today: '2026-12-08' });
@@ -48,6 +49,15 @@ res = g.get({ date: '2026-12-15' });
 assert.deepStrictEqual(res.last['划船（公斤機）'], { date: '2026-12-08', sets: [{ set: 1, weight: 35, unit: 'kg', perSide: false, reps: 10 }] });
 assert.strictEqual(res.items[0].weight, null, '建議重量空白');
 
+// 後端 lastResults_ 和前端 lastFromRecords：同一批紀錄，輸出要一樣
+const recs = g.get({ action: 'records' }).records;
+const frontLast = T.lastFromRecords(recs, '划船（公斤機）', '2026-12-15');
+assert.deepStrictEqual(res.last['划船（公斤機）'], {
+  date: frontLast.date,
+  sets: frontLast.sets.map(r => ({ set: r.set, weight: r.weight, unit: r.unit, perSide: r.perSide, reps: r.reps }))
+});
+assert.deepStrictEqual(T.lastFromRecords(recs, '沒有這台', '2026-12-15'), null);
+
 // 每邊、單位照原樣存
 g.post({ op: 'log', id: 'p1', date: '2026-12-14', day: 'Day A', exercise: '坐姿器械胸推（掛槓片）', set: 1, weight: 45, unit: 'lb', perSide: true, reps: 10 });
 const p1 = g.get({ action: 'records' }).records.filter(r => r.id === 'p1')[0];
@@ -63,7 +73,7 @@ assert.strictEqual(g.get({ date: '2026-12-17' }).items[0].perSide, null);
 g.sheets['菜單'].data.push([new Date('2026-12-16T00:00:00+08:00'), 'Day A', 1, '腿推機', 3, '10', 270, 'lb', '', '', '']);
 res = g.get({ date: '2026-12-16' });
 assert.strictEqual(res.items.length, 1);
-assert.strictEqual(res.items[0].rest, 90, '休息秒數空白用 90');
+assert.strictEqual(res.items[0].rest, T.DEFAULTS.rest, '休息秒數空白用預設值（跟 train-core.js 的 DEFAULTS.rest 一致）');
 
 // 欄位依標題對應：Luna 加欄、換順序都不影響；空白或沒有的選填欄位略過
 const g2 = loadGas();
@@ -77,6 +87,8 @@ menu.data = [
 res = g2.get({ date: '2026-12-20' });
 assert.strictEqual(res.result, 'success', res.error);
 assert.deepStrictEqual(res.items.map(i => i.exercise + i.sets + '/' + i.rest + '/' + i.unit), ['腿推機3/120/', '側平舉3/90/']);
+assert.strictEqual(res.items[1].sets, T.DEFAULTS.sets, '組數空白用預設值');
+assert.strictEqual(res.items[1].rest, T.DEFAULTS.rest, '休息秒數空白用預設值');
 assert.deepStrictEqual(res.items[0].extra, [{ name: 'RPE', value: '8' }, { name: '熱身組', value: '1' }]);
 assert.deepStrictEqual(res.items[1].extra, []);
 assert.strictEqual(res.items[1].weight, null);
@@ -91,6 +103,10 @@ g3.post({ op: 'log', id: 'a', date: '2026-12-08', exercise: '腿推機', set: 1,
 const r3 = g3.post({ op: 'log', id: 'b', date: '2026-12-08', exercise: '腿推機', set: 2, weight: 1, unit: 'lb', reps: 1 });
 assert.ok(!r3.done[0].error, r3.done[0].error);
 assert.strictEqual(g3.sheets['紀錄'].data.length, 3);
+
+// 不認得的 action 要明確報錯，不要靜靜回菜單
+assert.strictEqual(g.get({ action: 'nope' }).result, 'error');
+assert.ok(g.get({ action: 'nope' }).error.includes('不認得的動作'));
 
 // 說明要提到實際順序；舊的說明分頁會補上一列，不會整頁洗掉，也不會重複補
 assert.ok(g.sheets['說明'].data.map(r => String(r[0])).join('\n').includes('實際順序'));

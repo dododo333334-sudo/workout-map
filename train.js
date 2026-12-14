@@ -139,18 +139,9 @@
     });
   }
 
-  // 伺服器上的紀錄加上還沒送出的佇列，得到每一組目前的狀態。
+  // 伺服器上的紀錄加上還沒送出的佇列，得到每一組目前的狀態（純邏輯在 train-core.js）。
   function setRecords() {
-    var map = {};
-    var date = state.data && state.data.date;
-    ((state.data && state.data.logged) || []).forEach(function (r) { map[r.exercise + '|' + r.set] = r; });
-    queue().forEach(function (op) {
-      if (op.date !== date) return;
-      var key = op.exercise + '|' + op.set;
-      if (op.op === 'log') map[key] = op;
-      else if (map[key] && map[key].id === op.id) delete map[key];
-    });
-    return map;
+    return T.setRecords((state.data && state.data.logged) || [], queue(), state.data && state.data.date);
   }
 
   function allRecords() { return readJson(KEY_RECORDS, []); }
@@ -464,11 +455,14 @@
         toast('已撤銷第 ' + n + ' 組');
         return;
       }
-      var reps = Number(r.input.value);
-      if (!(reps > 0)) { r.input.focus(); toast('請先填次數'); return; }
-      var rawWeight = w.input.value;
-      var weight = rawWeight === '' || rawWeight === '.' ? '' : Number(rawWeight);
-      if (weight !== '' && !isFinite(weight)) { w.input.focus(); toast('重量請填數字'); return; }
+      var parsed = T.parseSetInput(w.input.value, r.input.value);
+      if (parsed.error) {
+        (parsed.error === '請先填次數' ? r : w).input.focus();
+        toast(parsed.error);
+        return;
+      }
+      var reps = parsed.reps;
+      var weight = parsed.weight;
       var op = {
         op: 'log', id: current ? current.id : newId(), at: new Date().toISOString(),
         date: state.data.date, day: card.day || ($('today-day').textContent || ''), exercise: card.name, set: n,
