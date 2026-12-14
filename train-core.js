@@ -253,7 +253,7 @@
     return !!(rest && !rest.fired && remainingMs(rest.endAt, now) <= 0);
   }
 
-  // 試算表「紀錄」→ log.js 同樣格式的 sessions，讓訓練紀錄分頁一起顯示。
+  // 試算表「紀錄」→ log.js 同樣格式的 sessions，讓肌群圖一起顯示。
   function recordsToSessions(records) {
     var byKey = {};
     var order = [];

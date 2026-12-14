@@ -744,7 +744,7 @@
     }, function () {});
   }
 
-  /* ---------- 試算表紀錄給「訓練紀錄」分頁 ---------- */
+  /* ---------- 試算表紀錄給肌群圖 ---------- */
   function publishRecords(records) {
     window.WM_SHEET_LOG = T.recordsToSessions(records);
     window.dispatchEvent(new Event('wm:sheet-log'));

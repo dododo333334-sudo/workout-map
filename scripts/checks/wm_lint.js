@@ -1,6 +1,11 @@
 // Proposed workout-map check: validates window.TRAINING_LOG in log.js (schema + machine-name consistency).
+// log.js is frozen at 2026-12-07: new sessions go in the Google Sheet, not here.
+const FROZEN_AFTER = '2026-12-07';
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const file = path.resolve(process.argv[2] || 'log.js');
+// 凍結只針對 log.js 本身：train-core.test.js 會拿同一支檢查去驗試算表
+// 轉出來的 sessions（日期都在 2026-12-07 之後），那份不適用凍結。
+const isLogFile = path.basename(file) === 'log.js';
 const ctx = { window: {} }; vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(file, 'utf8'), ctx);
 const log = ctx.window.TRAINING_LOG, errs = [];
@@ -11,6 +16,7 @@ const norm = s => s.replace(/[\s（）()]/g, '').toLowerCase();
 log.forEach((s, i) => {
   const loc = `${s.date || '#' + i}`;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s.date) || isNaN(Date.parse(s.date))) err(loc, 'date must be a real YYYY-MM-DD');
+  if (isLogFile && s.date > FROZEN_AFTER) err(loc, `log.js 已凍結到 ${FROZEN_AFTER}，新紀錄請記在試算表，不要加進 log.js`);
   if (!['A', 'B', 'C', 'other'].includes(s.day)) err(loc, `day must be A|B|C|other, got ${s.day}`);
   if (s.day === 'other' && !s.label) err(loc, "day 'other' needs a label");
   if (s.status && s.status !== 'in-progress') err(loc, `status must be 'in-progress' or omitted`);
