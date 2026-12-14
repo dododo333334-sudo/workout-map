@@ -21,6 +21,10 @@
   var alertOnVisible = false;
   var flashTimer = null;
   var flushing = false;
+  var ringRun = null;
+  var revealAnim = null;
+  var revealedDate = null;
+  var revealStarted = 0;
 
   function $(id) { return document.getElementById(id); }
   function make(tag, className, text) {
@@ -214,6 +218,7 @@
     var cards = T.buildCards(data.items, readEdits(), Object.keys(records).map(function (k) { return records[k]; }));
     if (!cards.length) list.appendChild(make('li', 'today-empty', '這天沒有菜單。可以請 Luna 在試算表「菜單」分頁寫，或按下面「＋ 加一個動作」自己記。'));
     cards.forEach(function (card) { list.appendChild(exerciseCard(card, records)); });
+    maybeReveal(list);
   }
 
   function rerenderCard(key) {
@@ -327,7 +332,9 @@
     var add = make('button', 'tx-add', '＋ 加一組');
     add.type = 'button';
     add.addEventListener('click', function () {
-      rows.appendChild(setRow(card, setup, rows.children.length + 1, null, last, syncCard));
+      var added = setRow(card, setup, rows.children.length + 1, null, last, syncCard);
+      rows.appendChild(added);
+      bumpNumber(added.querySelector('.tx-no'));
       syncCard(false);
       closeDone();
     });
@@ -343,11 +350,7 @@
         if (!list[i].classList.contains('is-done')) complete = false;
       }
       node.classList.toggle('is-complete', complete);
-      if (justNow && complete && !was) {
-        node.classList.remove('is-just-done');
-        void node.offsetWidth;
-        node.classList.add('is-just-done');
-      }
+      if (justNow && complete && !was) popCard(node);
       return complete;
     }
     syncCard(false);
@@ -438,8 +441,17 @@
       if (current) paint(Number(w.input.value) !== Number(current.weight) || Number(r.input.value) !== Number(current.reps) ? 'edit' : '');
       if (onChange) onChange(false);
     }
-    w.input.addEventListener('input', changed);
-    r.input.addEventListener('input', changed);
+    w.seen = w.input.value;
+    r.seen = r.input.value;
+    function flushBump(part) {
+      if (!part.pendingBump) return;
+      part.pendingBump = false;
+      bumpNumber(part.wrap);
+    }
+    w.input.addEventListener('input', function () { changed(); noteBump(w); });
+    r.input.addEventListener('input', function () { changed(); noteBump(r); });
+    w.input.addEventListener('blur', function () { flushBump(w); });
+    r.input.addEventListener('blur', function () { flushBump(r); });
 
     btn.addEventListener('click', function () {
       unlockAudio();
@@ -452,6 +464,7 @@
         if (onChange) onChange(false);
         closeDone();
         w.wrap.querySelector('.tx-unit').textContent = loadText(setup.unit, setup.perSide);
+        bumpNumber(row.querySelector('.tx-no'));
         toast('已撤銷第 ' + n + ' 組');
         return;
       }
@@ -471,10 +484,14 @@
         perSide: current && editing ? current.perSide : setup.perSide, reps: reps,
         order: orderFor(card.name)
       };
+      if (!editing && motionOn() && animeApi()) row.classList.add('is-anime');
       current = op;
       paint('busy');
       if (onChange) onChange(true);
-      enqueue(op).then(function () { paint(); });
+      enqueue(op).then(function () {
+        paint();
+        if (!editing) popSet(row, btn);
+      });
       if (!editing) startRest(card.rest, card.name + ' 第 ' + n + ' 組完成');
       if (!editing && dayComplete()) showDone();
     });
@@ -525,11 +542,158 @@
     });
   }
 
+  /* ---------- 小動畫。anime.js 沒載入、或系統要求減少動態時，沿用原本的 CSS。 ---------- */
+  function motionOn() {
+    try {
+      return !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (err) { return true; }
+  }
+  function animeApi() {
+    var lib = window.anime;
+    if (!lib || typeof lib.animate !== 'function') return null;
+    return lib;
+  }
+  // 彈簧收尾比眼睛覺得「停了」還久，文字會停在次像素縮放上變糊。感覺完成就收到終點。
+  function springTo(targets, props, bounce, ms, tail) {
+    var api = animeApi();
+    if (!api || !motionOn() || targets == null) return null;
+    var perceived = Math.max(180, Math.min(ms || 420, 600));
+    var ease = 'outBack';
+    try {
+      if (typeof api.spring === 'function') ease = api.spring({ bounce: bounce == null ? 0.32 : bounce, duration: perceived });
+    } catch (err) { ease = 'outBack'; }
+    var params = { ease: ease };
+    Object.keys(props).forEach(function (key) {
+      if (props[key] != null) params[key] = props[key];
+    });
+    var anim = null;
+    try { anim = api.animate(targets, params); } catch (err) { return null; }
+    setTimeout(function () {
+      try { if (anim && !anim.completed && !anim.cancelled) anim.complete(); } catch (err) {}
+    }, perceived + (tail || 0) + 40);
+    return anim;
+  }
+  function playAnim(targets, params) {
+    var api = animeApi();
+    if (!api || !motionOn() || targets == null) return null;
+    try { return api.animate(targets, params); } catch (err) { return null; }
+  }
+  function bumpNumber(el) {
+    if (!el || !motionOn()) return;
+    if (!animeApi()) {
+      el.classList.remove('is-num-bump');
+      void el.offsetWidth;
+      el.classList.add('is-num-bump');
+      return;
+    }
+    // 先放大再收回，峰值留在中段，才不會在一幀裡結束。
+    playAnim(el, {
+      scale: [
+        { to: 1.28, duration: 240, ease: 'outBack' },
+        { to: 1, duration: 280, ease: 'outQuad' }
+      ]
+    });
+  }
+  function noteBump(part) {
+    if (!part || part.input.value === part.seen) return;
+    part.seen = part.input.value;
+    // 正在打字時不縮放輸入框，iPhone 會把全選和游標弄亂。離開欄位再補一次。
+    if (document.activeElement === part.input) {
+      part.pendingBump = true;
+      return;
+    }
+    part.pendingBump = false;
+    bumpNumber(part.wrap);
+  }
+  function popSet(row, btn) {
+    if (!row || !motionOn()) return;
+    bumpNumber(row.querySelector('.tx-no'));
+    if (!animeApi()) {
+      row.classList.remove('is-anime');
+      row.classList.remove('is-pop');
+      void row.offsetWidth;
+      row.classList.add('is-pop');
+      return;
+    }
+    row.classList.add('is-anime');
+    row.style.transform = 'scale(0.92)';
+    if (btn) btn.style.transform = 'scale(0.45)';
+    var rowAnim = springTo(row, { scale: 1 }, 0.42, 480);
+    var btnAnim = btn ? springTo(btn, { scale: 1 }, 0.55, 520) : null;
+    if (!rowAnim && !btnAnim) {
+      row.classList.remove('is-anime');
+      row.classList.add('is-pop');
+    }
+  }
+  function popCard(node) {
+    if (!node || !motionOn()) return;
+    if (revealAnim) {
+      try { if (!revealAnim.completed) revealAnim.complete(); } catch (err) {}
+      revealAnim = null;
+    }
+    node.classList.remove('is-just-done');
+    var head = node.querySelector('.tx-head');
+    var badge = node.querySelector('.tx-check');
+    if (!animeApi()) {
+      void node.offsetWidth;
+      node.classList.add('is-just-done');
+      return;
+    }
+    if (head) head.style.transform = 'scale(0.94)';
+    if (badge) { badge.style.opacity = '0'; badge.style.transform = 'scale(0.4)'; }
+    var bounced = springTo(head || node, { scale: 1 }, 0.4, 480);
+    if (badge) {
+      if (!springTo(badge, { scale: 1, opacity: 1 }, 0.5, 520)) {
+        badge.style.opacity = '';
+        badge.style.transform = '';
+      }
+    }
+    if (!bounced) {
+      void node.offsetWidth;
+      node.classList.add('is-just-done');
+    }
+  }
+  function revealCards(list) {
+    var cards = [];
+    var nodes = list ? list.children : [];
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].classList && nodes[i].classList.contains('tx-card')) cards.push(nodes[i]);
+    }
+    if (!cards.length || !motionOn()) return;
+    var api = animeApi();
+    if (!api) {
+      cards.forEach(function (card, index) {
+        card.classList.add('is-enter');
+        card.style.animationDelay = Math.min(index, 8) * 36 + 'ms';
+      });
+      return;
+    }
+    var gap = 80;
+    cards.forEach(function (card) {
+      card.style.opacity = '0';
+      card.style.transform = 'translateY(16px)';
+    });
+    revealAnim = springTo(cards, {
+      opacity: 1,
+      y: 0,
+      delay: api.stagger(gap)
+    }, 0.28, 520, Math.min(cards.length - 1, 6) * gap);
+    if (!revealAnim) cards.forEach(function (card) { card.style.opacity = ''; card.style.transform = ''; });
+  }
+  function maybeReveal(list) {
+    if (!state.data) return;
+    var fresh = revealedDate !== state.data.date;
+    var still = revealStarted && (Date.now() - revealStarted < 560);
+    if (!fresh && !still) return;
+    revealedDate = state.data.date;
+    revealStarted = Date.now();
+    revealCards(list);
+  }
+
   function burst(box) {
     if (!box) return;
     box.textContent = '';
-    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce) return;
+    if (!motionOn()) return;
     var colors = ['#1e7a46', '#4cd182', '#b3261e', '#f3b4ab', '#ffd36b', '#fff4d6'];
     for (var i = 0; i < 18; i++) {
       var bit = make('i', 'done-bit');
@@ -540,20 +704,92 @@
       box.appendChild(bit);
     }
   }
+  function burstAnime(api, box) {
+    if (!box || !api) return false;
+    box.textContent = '';
+    var colors = ['#1e7a46', '#4cd182', '#b3261e', '#f3b4ab', '#ffd36b', '#fff4d6'];
+    var bits = [];
+    var plan = [];
+    var count = 34;
+    var i;
+    for (i = 0; i < count; i++) {
+      var bit = make('i', 'done-bit is-live');
+      var angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+      var dist = 88 + Math.random() * 70;
+      bit.style.left = '50%';
+      bit.style.top = '58px';
+      bit.style.marginLeft = '-5px';
+      bit.style.marginTop = '-6px';
+      bit.style.width = (6 + (i % 4) * 2) + 'px';
+      bit.style.height = (8 + (i % 5) * 2) + 'px';
+      bit.style.borderRadius = (i % 3 === 0) ? '50%' : '2px';
+      bit.style.background = colors[i % colors.length];
+      bit.style.opacity = '1';
+      bit.style.animation = 'none';
+      box.appendChild(bit);
+      bits.push(bit);
+      plan.push({
+        x: Math.cos(angle) * dist,
+        y: Math.sin(angle) * dist,
+        rot: Math.random() * 520 - 260
+      });
+    }
+    // 同一段動畫裡飛出去再淡掉。分成兩段的話，後一段會把前一段停住。
+    var fly = playAnim(bits, {
+      x: function (el, index) { return plan[index].x; },
+      y: function (el, index) { return plan[index].y; },
+      rotate: function (el, index) { return plan[index].rot; },
+      scale: [0.45, 1],
+      opacity: [1, 1, 0],
+      delay: api.stagger(16, { from: 'center' }),
+      duration: 1200,
+      ease: 'linear'
+    });
+    if (!fly) { box.textContent = ''; return false; }
+    return true;
+  }
   function showDone() {
     var box = $('done-modal');
     if (!box) return;
     var summary = T.sessionSummary(dayLogs());
     var line = $('done-summary');
     if (line) line.textContent = T.summaryLine(summary);
-    burst($('done-bits'));
+    var card = box.querySelector('.done-card');
+    var bits = $('done-bits');
+    var api = motionOn() ? animeApi() : null;
     box.hidden = false;
+    if (api && card) {
+      box.classList.add('is-motion');
+      card.style.animation = 'none';
+      card.style.opacity = '0';
+      card.style.transform = 'scale(0.72)';
+      var entered = springTo(card, { scale: 1, opacity: 1 }, 0.45, 560);
+      if (!entered || !burstAnime(api, bits)) {
+        if (!entered) {
+          box.classList.remove('is-motion');
+          card.style.animation = '';
+          card.style.opacity = '';
+          card.style.transform = '';
+        }
+        if (!entered || !bits || !bits.childNodes.length) burst(bits);
+      }
+    } else {
+      box.classList.remove('is-motion');
+      if (card) { card.style.animation = ''; card.style.opacity = ''; card.style.transform = ''; }
+      burst(bits);
+    }
     var ok = $('done-ok');
     if (ok) ok.focus();
   }
   function closeDone() {
     var box = $('done-modal');
-    if (box) box.hidden = true;
+    if (!box) return;
+    box.hidden = true;
+    box.classList.remove('is-motion');
+    var card = box.querySelector('.done-card');
+    if (card) { card.style.animation = ''; card.style.opacity = ''; card.style.transform = ''; }
+    var bits = $('done-bits');
+    if (bits) bits.textContent = '';
   }
 
   var toastTimer = null;
@@ -576,9 +812,9 @@
   function showRest() {
     var rest = readJson(KEY_REST, null);
     var sheet = $('rest');
-    if (!rest) { sheet.hidden = true; stopTicking(); return; }
+    if (!rest) { sheet.hidden = true; stopTicking(); stopRing(); return; }
     var now = Date.now();
-    if (rest.fired && now - rest.endAt > 3200) { sheet.hidden = true; stopTicking(); return; }
+    if (rest.fired && now - rest.endAt > 3200) { sheet.hidden = true; stopTicking(); stopRing(); return; }
     sheet.hidden = false;
     $('rest-label').textContent = rest.label;
     tick();
@@ -588,16 +824,71 @@
     clearInterval(restTimer);
     restTimer = null;
   }
+  function stopRing() {
+    if (ringRun && ringRun.anim) {
+      try { ringRun.anim.cancel(); } catch (err) {}
+    }
+    ringRun = null;
+  }
+  // 每次 tick 把環追到「現在剩下多少」的位置。duration 只補這 250ms 的空隙，終點一律用時間戳重算。
+  function paintRing(rest, now) {
+    var ring = $('rest-ring');
+    var sheet = $('rest');
+    if (!ring || !rest) return;
+    var left = T.remainingMs(rest.endAt, now);
+    var dash = T.ringDash(left, rest.total, 54);
+    ring.style.strokeDasharray = String(dash.length);
+    var api = motionOn() ? animeApi() : null;
+    if (!api) {
+      stopRing();
+      if (sheet) sheet.classList.remove('is-smooth');
+      ring.style.transition = '';
+      ring.style.strokeDashoffset = String(dash.offset);
+      return;
+    }
+    if (sheet) sheet.classList.add('is-smooth');
+    ring.style.transition = 'none';
+    var from = ringRun ? ringRun.offset : parseFloat(ring.style.strokeDashoffset);
+    if (!isFinite(from)) from = dash.offset;
+    stopRing();
+    if (left <= 0 || Math.abs(from - dash.offset) < 0.35) {
+      ring.style.strokeDashoffset = String(dash.offset);
+      ringRun = { anim: null, offset: dash.offset };
+      return;
+    }
+    var state = { offset: from };
+    var anim = api.animate(state, {
+      offset: dash.offset,
+      duration: 280,
+      ease: 'linear',
+      onUpdate: function () { ring.style.strokeDashoffset = String(state.offset); }
+    });
+    ringRun = { anim: anim, get offset() { return state.offset; } };
+  }
+  function pulseRest() {
+    var dial = document.querySelector('#rest .rest-dial');
+    if (!dial) return;
+    var beat = {
+      scale: [
+        { to: 1.24, duration: 220, ease: 'outBack' },
+        { to: 1, duration: 280, ease: 'outQuad' }
+      ]
+    };
+    if (!playAnim(dial, beat)) return;
+    setTimeout(function () {
+      var sheet = $('rest');
+      if (!sheet || sheet.hidden) return;
+      playAnim(dial, beat);
+    }, 520);
+  }
   function tick() {
     var rest = readJson(KEY_REST, null);
     if (!rest) return;
     var now = Date.now();
     var left = T.remainingMs(rest.endAt, now);
     $('rest-time').textContent = left > 0 ? T.clockText(left) : '時間到';
-    var ring = $('rest-ring');
-    var len = 2 * Math.PI * 54;
-    ring.style.strokeDasharray = len;
-    ring.style.strokeDashoffset = len * (1 - left / Math.max(rest.total, 1));
+    // 環的位置跟這次算出的剩餘時間走；anime 只把兩次 tick 之間畫順，不自己計時。
+    try { paintRing(rest, now); } catch (err) {}
     $('rest').classList.toggle('is-over', left <= 0);
     // 鎖屏或切到背景時先不要標成已響，回到前景再用時間戳補響。
     if (!T.alarmPending(rest, now) || document.visibilityState === 'hidden') return;
@@ -694,6 +985,7 @@
       sheet.classList.remove('is-alert');
       void sheet.offsetWidth;
       sheet.classList.add('is-alert');
+      pulseRest();
     }
     if (!node) return;
     node.hidden = false;

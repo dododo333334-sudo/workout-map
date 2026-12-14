@@ -277,6 +277,12 @@
     return line + '，總時間約 ' + summary.minutes + ' 分鐘';
   }
 
+  // 休息環的圓周和缺口。純幾何：剩下的時間比例跟 tick 用的 remainingMs 一致，動畫只負責把這個數字畫順。
+  function ringDash(left, total, radius) {
+    var len = 2 * Math.PI * radius;
+    return { length: len, offset: len * (1 - left / Math.max(total, 1)) };
+  }
+
   // 倒數結束且這次還沒響過。畫面是否在前景由呼叫端看 visibility，這裡只看時間戳。
   function alarmPending(rest, now) {
     return !!(rest && !rest.fired && remainingMs(rest.endAt, now) <= 0);
@@ -325,7 +331,7 @@
     sanitizeWeight: sanitizeWeight, sanitizeReps: sanitizeReps, parseSetInput: parseSetInput,
     setRecords: setRecords, coachLabel: coachLabel,
     assignOrder: assignOrder, sessionSummary: sessionSummary, summaryLine: summaryLine,
-    alarmPending: alarmPending
+    alarmPending: alarmPending, ringDash: ringDash
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WMTrain = api;
