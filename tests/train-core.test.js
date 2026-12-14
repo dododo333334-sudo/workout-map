@@ -159,6 +159,18 @@ assert.strictEqual(T.summaryLine({ exercises: 2, sets: 6, minutes: 48 }), '2 個
 assert.strictEqual(T.summaryLine({ exercises: 1, sets: 1, minutes: null }), '1 個動作、1 組');
 assert.strictEqual(T.summaryLine({ exercises: 1, sets: 2, minutes: 0 }), '1 個動作、2 組，總時間不到 1 分鐘');
 
+// 休息環只是把剩餘時間畫出來：起點滿圓、終點空、一半在正中。total 小於 1 時跟舊公式一樣用 1 當分母。
+function near(actual, expected, msg) {
+  assert.ok(Math.abs(actual - expected) < 1e-6, (msg || '') + ' ' + actual + ' vs ' + expected);
+}
+const ringLen = 2 * Math.PI * 54;
+near(T.ringDash(90000, 90000, 54).length, ringLen);
+near(T.ringDash(90000, 90000, 54).offset, 0, '剛開始是滿的');
+near(T.ringDash(0, 90000, 54).offset, ringLen, '時間到是空的');
+near(T.ringDash(45000, 90000, 54).offset, ringLen / 2, '一半');
+near(T.ringDash(1000, 0, 54).offset, ringLen * (1 - 1000 / 1), 'total 為 0 時分母用 1');
+near(T.ringDash(30000, 90000, 54).offset, ringLen * (1 - 30000 / 90000));
+
 // 休息結束用結束時間判斷，不靠倒數累加；已經響過就不要再響
 assert.strictEqual(T.alarmPending({ endAt: 10000, fired: false }, 10000), true);
 assert.strictEqual(T.alarmPending({ endAt: 10000, fired: false }, 4000), false);
