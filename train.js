@@ -15,12 +15,19 @@
   var restTimer = null;
   var wakeLock = null;
   var audio = null;
+  var master = null;
   var keepAlive = null;
   var scheduledNodes = [];
   var scheduledEnd = 0;
   var alertOnVisible = false;
   var flashTimer = null;
   var flushing = false;
+  // 跳過的動作只藏在這次開啟的畫面裡（不存手機、不動試算表），重新整理就會回來。
+  var hiddenCards = {}; // date -> { cardKey: 動作名稱 }
+  var removedCards = {}; // date|cardKey -> { node, order }，復原時原卡片（含填到一半的數字）放回原位
+  var cardOrder = {}; // date -> { cardKey: 在菜單裡的順序 }
+  var undoTimer = null;
+  var undoAction = null;
   var ringRun = null;
   var revealAnim = null;
   var revealedDate = null;
@@ -199,9 +206,119 @@
     return n;
   }
 
+  function hiddenFor(date) {
+    if (!hiddenCards[date]) hiddenCards[date] = {};
+    return hiddenCards[date];
+  }
+
+  // 列表最後的「已跳過」列：復原列消失後，還是可以從這裡把動作拿回來。
+  function paintSkipped() {
+    var list = $('today-list');
+    var old = $('today-skipped');
+    if (old) old.parentNode.removeChild(old);
+    if (!state.data) return;
+    var hidden = hiddenFor(state.data.date);
+    var names = Object.keys(hidden).map(function (k) { return hidden[k]; });
+    if (!names.length) return;
+    var bar = make('li', 'today-skipped');
+    bar.id = 'today-skipped';
+    bar.appendChild(make('span', null, '已跳過 ' + names.length + ' 個動作：' + names.join('、')));
+    var back = make('button', null, '全部復原');
+    back.type = 'button';
+    back.addEventListener('click', restoreAll);
+    bar.appendChild(back);
+    list.appendChild(bar);
+  }
+
+  function showUndo(text, action) {
+    $('undo-text').textContent = text;
+    $('undo-bar').hidden = false;
+    undoAction = action;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(hideUndo, 7000);
+  }
+  function hideUndo() {
+    var bar = $('undo-bar');
+    if (bar) bar.hidden = true;
+    undoAction = null;
+    clearTimeout(undoTimer);
+  }
+
+  // 跳過一個動作：只把卡片從今天的畫面拿掉，菜單和已記的組數都不動。
+  function skipCard(card, node) {
+    var date = state.data.date;
+    var list = $('today-list');
+    var cards = list.querySelectorAll('.tx-card');
+    var index = 0;
+    for (var i = 0; i < cards.length; i++) if (cards[i] === node) index = i;
+    var order = (cardOrder[date] || {})[card.key];
+    if (order == null) order = 1000 + index; // 自己加的動作排在菜單後面
+    hiddenFor(date)[card.key] = card.name;
+    removedCards[date + '|' + card.key] = { node: node, order: order };
+    node.classList.add('is-removing');
+    setTimeout(function () {
+      if (!hiddenFor(date)[card.key]) return; // 動畫還沒跑完就按了復原
+      if (node.parentNode) node.parentNode.removeChild(node);
+      node.classList.remove('is-removing');
+      node.style.transform = '';
+      if (!list.querySelector('.tx-card') && !$('today-all-skipped')) {
+        var empty = make('li', 'today-empty', '今天的動作都跳過了。');
+        empty.id = 'today-all-skipped';
+        list.insertBefore(empty, list.firstChild);
+      }
+      paintSkipped();
+      if (dayComplete()) showDone();
+    }, 240);
+    showUndo('已跳過「' + card.name + '」', function () { restoreCard(date, card.key); });
+  }
+
+  function restoreCard(date, key) {
+    delete hiddenFor(date)[key];
+    var saved = removedCards[date + '|' + key];
+    delete removedCards[date + '|' + key];
+    if (!state.data || state.data.date !== date) return;
+    var list = $('today-list');
+    var empty = $('today-all-skipped');
+    if (empty) empty.parentNode.removeChild(empty);
+    if (saved && saved.node) {
+      saved.node.classList.remove('is-removing');
+      saved.node.style.transform = '';
+      var orders = cardOrder[date] || {};
+      var cards = list.querySelectorAll('.tx-card');
+      var at = 0;
+      for (var i = 0; i < cards.length; i++) {
+        var o = orders[cards[i].getAttribute('data-key')];
+        if ((o == null ? 1000 + i : o) < saved.order) at++;
+      }
+      var before = cards[at] || $('today-skipped');
+      if (before) list.insertBefore(saved.node, before);
+      else list.appendChild(saved.node);
+      paintSkipped();
+    } else {
+      render();
+    }
+  }
+
+  function restoreAll() {
+    var date = state.data.date;
+    var keys = Object.keys(hiddenFor(date));
+    hideUndo();
+    var allSaved = keys.every(function (k) { return removedCards[date + '|' + k]; });
+    if (!allSaved) {
+      hiddenCards[date] = {};
+      keys.forEach(function (k) { delete removedCards[date + '|' + k]; });
+      render();
+      return;
+    }
+    keys.sort(function (a, b) {
+      return removedCards[date + '|' + a].order - removedCards[date + '|' + b].order;
+    }).forEach(function (k) { restoreCard(date, k); });
+  }
+
   function render() {
     if (!state.active) return;
     closeDone();
+    hideUndo();
     var list = $('today-list');
     var data = state.data;
     $('today-error').hidden = !state.error;
@@ -216,12 +333,23 @@
     }
     var records = setRecords();
     var cards = T.buildCards(data.items, readEdits(), Object.keys(records).map(function (k) { return records[k]; }));
+    cardOrder[data.date] = {};
+    cards.forEach(function (card, i) { cardOrder[data.date][card.key] = i; });
+    var hidden = hiddenFor(data.date);
+    var visible = cards.filter(function (card) { return !hidden[card.key]; });
     if (!cards.length) list.appendChild(make('li', 'today-empty', '這天沒有菜單。可以請 Luna 在試算表「菜單」分頁寫，或按下面「＋ 加一個動作」自己記。'));
-    cards.forEach(function (card) { list.appendChild(exerciseCard(card, records)); });
+    else if (!visible.length) {
+      var empty = make('li', 'today-empty', '今天的動作都跳過了。');
+      empty.id = 'today-all-skipped';
+      list.appendChild(empty);
+    }
+    visible.forEach(function (card) { list.appendChild(exerciseCard(card, records)); });
+    paintSkipped();
     maybeReveal(list);
   }
 
   function rerenderCard(key) {
+    if (state.data && hiddenFor(state.data.date)[key]) return;
     var old = document.querySelector('.tx-card[data-key="' + key.replace(/"/g, '\\"') + '"]');
     var records = setRecords();
     var cards = T.buildCards(state.data.items, readEdits(), Object.keys(records).map(function (k) { return records[k]; }));
@@ -229,7 +357,13 @@
     if (!card) { render(); return; }
     var node = exerciseCard(card, records);
     if (old) old.parentNode.replaceChild(node, old);
-    else $('today-list').appendChild(node);
+    else {
+      var empty = $('today-all-skipped');
+      if (empty) empty.parentNode.removeChild(empty);
+      var bar = $('today-skipped');
+      if (bar) $('today-list').insertBefore(node, bar);
+      else $('today-list').appendChild(node);
+    }
   }
 
   function paintDates() {
@@ -253,6 +387,41 @@
 
   function loadText(unit, perSide) { return unit + (perSide ? ' 每邊' : ''); }
 
+  // 往左滑卡片也可以跳過。從輸入框和按鈕上開始滑的不算，免得跟填數字、按完成打架；
+  // touch-action: pan-y 讓上下捲動照常，橫向移動才進到這裡。
+  function swipeToSkip(card, node) {
+    var startX = 0, startY = 0, dx = 0, tracking = false, swiping = false;
+    node.addEventListener('pointerdown', function (e) {
+      if (e.target.closest && e.target.closest('input, button, select, textarea, a')) return;
+      startX = e.clientX; startY = e.clientY; dx = 0;
+      tracking = true; swiping = false;
+    });
+    node.addEventListener('pointermove', function (e) {
+      if (!tracking) return;
+      dx = e.clientX - startX;
+      var dy = e.clientY - startY;
+      if (!swiping) {
+        if (dx > -12 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+        swiping = true;
+        node.classList.add('is-swiping');
+        try { node.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      node.style.transform = 'translateX(' + Math.max(dx, -150) + 'px)';
+    });
+    function end() {
+      if (!tracking) return;
+      tracking = false;
+      if (!swiping) return;
+      swiping = false;
+      node.classList.remove('is-swiping');
+      if (dx < -80) skipCard(card, node);
+      else node.style.transform = '';
+      dx = 0;
+    }
+    node.addEventListener('pointerup', end);
+    node.addEventListener('pointercancel', end);
+  }
+
   function exerciseCard(card, records) {
     var node = make('li', 'tx-card' + (card.added ? ' is-extra' : ''));
     node.setAttribute('data-key', card.key);
@@ -264,7 +433,13 @@
     title.appendChild(make('span', 'tx-check', '✓ 完成'));
     head.appendChild(title);
     head.appendChild(make('span', 'tx-meta', card.added ? '自己加的' : card.sets + ' 組 × ' + (card.reps || '?')));
+    var skip = make('button', 'tx-skip', '跳過');
+    skip.type = 'button';
+    skip.setAttribute('aria-label', '跳過「' + card.name + '」，只從今天的畫面拿掉');
+    skip.addEventListener('click', function () { skipCard(card, node); });
+    head.appendChild(skip);
     node.appendChild(head);
+    swipeToSkip(card, node);
     var coach = T.coachLabel(card);
     if (coach || card.note) {
       var note = make('p', 'tx-note');
@@ -921,6 +1096,19 @@
     try {
       if (!audio) audio = new Ctx();
       if (audio.state === 'suspended') audio.resume();
+      if (!master) {
+        // 提示音盡量大聲：先把音量推滿，再用壓縮器擋住爆音，健身房裡才聽得到。
+        master = audio.createGain();
+        master.gain.value = 1;
+        var comp = audio.createDynamicsCompressor();
+        comp.threshold.value = -14;
+        comp.knee.value = 18;
+        comp.ratio.value = 14;
+        comp.attack.value = 0.002;
+        comp.release.value = 0.18;
+        master.connect(comp);
+        comp.connect(audio.destination);
+      }
       if (!keepAlive) {
         var osc = audio.createOscillator();
         var gain = audio.createGain();
@@ -937,21 +1125,36 @@
     scheduledNodes = [];
     scheduledEnd = 0;
   }
+  // 休息結束：嗶 5 聲，最後一聲拉長又更高。音量推到接近上限並整段維持（不慢慢變小），
+  // 再疊一層高八度泛音，手機小喇叭在吵雜環境裡比較穿得過去。
   function tone(when, track) {
     if (!audio) return;
-    [0, 0.26, 0.52].forEach(function (offset, i) {
-      var osc = audio.createOscillator();
-      var gain = audio.createGain();
-      var at = when + offset;
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(i === 2 ? 1175 : 880, at);
-      gain.gain.setValueAtTime(0.0001, at);
-      gain.gain.exponentialRampToValueAtTime(0.45, at + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.2);
-      osc.connect(gain).connect(audio.destination);
-      osc.start(at);
-      osc.stop(at + 0.22);
-      if (track) scheduledNodes.push(osc);
+    var beeps = [
+      { at: 0, freq: 1046, dur: 0.22 },
+      { at: 0.3, freq: 1046, dur: 0.22 },
+      { at: 0.6, freq: 1046, dur: 0.22 },
+      { at: 0.9, freq: 1046, dur: 0.22 },
+      { at: 1.2, freq: 1568, dur: 0.6 }
+    ];
+    beeps.forEach(function (beep) {
+      var at = when + beep.at;
+      [
+        { type: 'triangle', freq: beep.freq, peak: 0.95 },
+        { type: 'sine', freq: beep.freq * 2, peak: 0.35 }
+      ].forEach(function (voice) {
+        var osc = audio.createOscillator();
+        var gain = audio.createGain();
+        osc.type = voice.type;
+        osc.frequency.setValueAtTime(voice.freq, at);
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.exponentialRampToValueAtTime(voice.peak, at + 0.012);
+        gain.gain.setValueAtTime(voice.peak, at + beep.dur - 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + beep.dur);
+        osc.connect(gain).connect(master || audio.destination);
+        osc.start(at);
+        osc.stop(at + beep.dur + 0.02);
+        if (track) scheduledNodes.push(osc);
+      });
     });
   }
   function scheduleBeep(endAt) {
@@ -975,7 +1178,7 @@
   }
   function vibrate() {
     try {
-      if (typeof navigator.vibrate === 'function') navigator.vibrate([350, 100, 350, 100, 500]);
+      if (typeof navigator.vibrate === 'function') navigator.vibrate([300, 80, 300, 80, 300, 80, 300, 80, 600]);
     } catch (err) {}
   }
   function flash() {
@@ -1070,6 +1273,11 @@
     $('rest-plus').addEventListener('click', function () { adjustRest(15); });
     $('rest-skip').addEventListener('click', skipRest);
     $('today-add-ex').addEventListener('click', addExercise);
+    $('undo-btn').addEventListener('click', function () {
+      var action = undoAction;
+      hideUndo();
+      if (action) action();
+    });
     $('picker-input').addEventListener('input', paintPicker);
     $('picker-form').addEventListener('submit', function (e) { e.preventDefault(); choose($('picker-input').value); });
     $('picker-cancel').addEventListener('click', closePicker);
