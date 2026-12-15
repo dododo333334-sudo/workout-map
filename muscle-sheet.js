@@ -113,6 +113,12 @@
     return null;
   }
 
+  // 換動作選單分組用：這個動作主要肌群在人體圖上的區塊，對應不到回 null。
+  function primaryRegions(machine) {
+    var muscles = musclesOf(machine);
+    return muscles ? regionsOf(muscles[0]) : null;
+  }
+
   function regionsOf(muscleNames) {
     var out = [];
     arr(muscleNames).forEach(function (m) {
@@ -497,6 +503,6 @@
     paint();
   }
 
-  window.WMMuscleSheet = { open: openMuscle };
+  window.WMMuscleSheet = { open: openMuscle, primaryRegions: primaryRegions };
   document.addEventListener('DOMContentLoaded', init);
 })();

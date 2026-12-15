@@ -161,17 +161,11 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 .today-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .today-empty { padding: 24px 14px; text-align: center; color: var(--muted); background: var(--card); border-radius: 16px; }
 .tx-card {
-  position: relative; touch-action: pan-y;
+  position: relative;
   background: var(--card); border-radius: 16px; padding: 14px 12px 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05);
   border-left: 3px solid var(--primary); transition: background .5s ease, box-shadow .5s ease, border-color .5s ease, transform .25s, opacity .25s;
 }
-.tx-card.is-swiping { transition: none; user-select: none; -webkit-user-select: none; }
 .tx-card.is-removing { opacity: 0; transform: translateX(-56px); }
-.tx-card::after {
-  content: '跳過'; position: absolute; top: 16px; right: 14px; pointer-events: none;
-  color: var(--primary); font-weight: 800; opacity: 0; transition: opacity .15s;
-}
-.tx-card.is-swiping::after { opacity: .9; }
 .tx-card.is-enter { animation: tx-enter .44s var(--spring) both; }
 @keyframes tx-enter { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 .tx-card.is-complete {
@@ -383,6 +377,8 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 .picker-input { min-height: 52px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 12px; font: inherit; font-size: 16px; background: #fff; }
 .picker-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(179,38,30,.15); }
 .picker-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; overscroll-behavior: contain; min-height: 80px; }
+.picker-group { margin: 8px 2px 0; font-size: .9rem; font-weight: 800; color: var(--muted); }
+.picker-group:first-child { margin-top: 0; }
 .picker-item {
   min-height: 48px; padding: 8px 14px; border: 0; border-radius: 12px; background: var(--card); text-align: left;
   font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.05);

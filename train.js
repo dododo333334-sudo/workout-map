@@ -387,41 +387,6 @@
 
   function loadText(unit, perSide) { return unit + (perSide ? ' 每邊' : ''); }
 
-  // 往左滑卡片也可以跳過。從輸入框和按鈕上開始滑的不算，免得跟填數字、按完成打架；
-  // touch-action: pan-y 讓上下捲動照常，橫向移動才進到這裡。
-  function swipeToSkip(card, node) {
-    var startX = 0, startY = 0, dx = 0, tracking = false, swiping = false;
-    node.addEventListener('pointerdown', function (e) {
-      if (e.target.closest && e.target.closest('input, button, select, textarea, a')) return;
-      startX = e.clientX; startY = e.clientY; dx = 0;
-      tracking = true; swiping = false;
-    });
-    node.addEventListener('pointermove', function (e) {
-      if (!tracking) return;
-      dx = e.clientX - startX;
-      var dy = e.clientY - startY;
-      if (!swiping) {
-        if (dx > -12 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
-        swiping = true;
-        node.classList.add('is-swiping');
-        try { node.setPointerCapture(e.pointerId); } catch (err) {}
-      }
-      node.style.transform = 'translateX(' + Math.max(dx, -150) + 'px)';
-    });
-    function end() {
-      if (!tracking) return;
-      tracking = false;
-      if (!swiping) return;
-      swiping = false;
-      node.classList.remove('is-swiping');
-      if (dx < -80) skipCard(card, node);
-      else node.style.transform = '';
-      dx = 0;
-    }
-    node.addEventListener('pointerup', end);
-    node.addEventListener('pointercancel', end);
-  }
-
   function exerciseCard(card, records) {
     var node = make('li', 'tx-card' + (card.added ? ' is-extra' : ''));
     node.setAttribute('data-key', card.key);
@@ -439,7 +404,6 @@
     skip.addEventListener('click', function () { skipCard(card, node); });
     head.appendChild(skip);
     node.appendChild(head);
-    swipeToSkip(card, node);
     var coach = T.coachLabel(card);
     if (coach || card.note) {
       var note = make('p', 'tx-note');
@@ -488,11 +452,11 @@
     var swap = make('button', 'tx-chip tx-swap', '換動作');
     swap.type = 'button';
     swap.addEventListener('click', function () {
-      openPicker('換成哪個動作？', card.name, function (name) {
+      openPicker('換成哪個動作？', '', function (name) {
         var e = readEdits(); e.rename[card.key] = name; saveEdits(e);
         rerenderCard(card.key);
         toast('已換成「' + name + '」');
-      });
+      }, { name: card.name, planned: card.planned });
     });
     tools.appendChild(swap);
     node.appendChild(tools);
@@ -675,8 +639,10 @@
 
   /* ---------- 選動作（網站上的機器名稱，或自己打） ---------- */
   var pickerDone = null;
-  function openPicker(title, value, done) {
+  var pickerSwapFrom = null; // 換動作時記原本動作，選單把同主要肌群的排前面；加動作時是 null，照舊不分組
+  function openPicker(title, value, done, swapFrom) {
     pickerDone = done;
+    pickerSwapFrom = swapFrom || null;
     $('picker-title').textContent = title;
     var input = $('picker-input');
     input.value = value || '';
@@ -687,16 +653,40 @@
   function closePicker() {
     $('picker').hidden = true;
     pickerDone = null;
+    pickerSwapFrom = null;
+  }
+  // 主要肌群用肌群圖那邊本來就有的動作—肌群對應（課表＋訓練紀錄的機器），這裡不另建一份。
+  // 回傳主要肌群在人體圖上的區塊，上胸跟胸大肌這種有重疊的也算同肌群；對應不到回 null。
+  function primaryRegions(name) {
+    if (!name || !window.WMMuscleSheet || !window.WMMuscleSheet.primaryRegions) return null;
+    return window.WMMuscleSheet.primaryRegions(name);
   }
   function paintPicker() {
     var q = $('picker-input').value.trim().toLowerCase();
     var box = $('picker-list');
     box.textContent = '';
-    exerciseNames().filter(function (n) { return !q || n.toLowerCase().indexOf(q) >= 0; }).slice(0, 40).forEach(function (n) {
+    // 搜尋照舊篩全部動作；換動作時再把篩完的結果分成同肌群、其他動作兩段。
+    var names = exerciseNames().filter(function (n) { return !q || n.toLowerCase().indexOf(q) >= 0; });
+    function item(n) {
       var b = make('button', 'picker-item', n);
       b.type = 'button';
       b.addEventListener('click', function () { choose(n); });
       box.appendChild(b);
+    }
+    var base = pickerSwapFrom ? (primaryRegions(pickerSwapFrom.name) || primaryRegions(pickerSwapFrom.planned)) : null;
+    if (!base || !base.length) { names.slice(0, 40).forEach(item); return; }
+    var same = [], other = [];
+    names.forEach(function (n) {
+      var regions = primaryRegions(n);
+      var hit = regions && regions.some(function (r) { return base.indexOf(r) >= 0; });
+      (hit ? same : other).push(n);
+    });
+    if (!same.length) { names.slice(0, 40).forEach(item); return; }
+    var shown = 0;
+    [['同肌群', same], ['其他動作', other]].forEach(function (group) {
+      if (!group[1].length || shown >= 40) return;
+      box.appendChild(make('p', 'picker-group', group[0]));
+      group[1].slice(0, 40 - shown).forEach(function (n) { item(n); shown += 1; });
     });
   }
   function choose(name) {
