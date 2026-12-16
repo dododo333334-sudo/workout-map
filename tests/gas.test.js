@@ -184,17 +184,26 @@ gc.sheets['菜單'].data.push(['2026-12-18', 'Day C', 1, '腿推機', 3, '8', 10
 assert.strictEqual(gc.get({ date: '2026-12-18' }).items.length, 0, '直接改菜單要等快取過期');
 gc.sheets['紀錄'].data.push(['2026-12-08', 'Day B', '腿推機', 2, 200, 'lb', '否', 10, '', '', 'hand', '']);
 assert.strictEqual(gc.get({ action: 'records' }).records.some(r => r.id === 'hand'), false, '直接改紀錄要等快取過期');
+const genBeforeWrite = gc.ctx.cacheGen_('log');
+const menuGenBeforeWrite = gc.ctx.cacheGen_('menu');
 gc.post({ op: 'log', id: 'warm', date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 1, weight: 40, unit: 'kg', reps: 7 });
+const logGenAfterWrite = gc.ctx.cacheGen_('log');
+assert.notStrictEqual(logGenAfterWrite, genBeforeWrite, '記一組會換掉紀錄快取的世代');
+assert.notStrictEqual(gc.ctx.cacheGen_('menu'), menuGenBeforeWrite, '記一組也清掉菜單快取');
+assert.strictEqual(gc.ctx.cacheGen_('log'), logGenAfterWrite, '再讀一次不能把舊世代寫回去');
 const afterLog = gc.get({ date: '2026-12-08' });
 assert.strictEqual(afterLog.logged.filter(r => r.id === 'warm')[0].reps, 7, '記一組後快取失效，看得到新次數');
 assert.ok(gc.sheets['紀錄'].reads > logReads);
-// 記組只清紀錄快取，菜單仍是上一份，所以直接加的菜單列還要再等 TTL。
-assert.strictEqual(gc.get({ date: '2026-12-18' }).items.length, 0);
+assert.ok(gc.sheets['菜單'].reads > menuReads, '記一組後菜單也重讀');
+assert.strictEqual(gc.get({ date: '2026-12-18' }).items.length, 1, '寫入清掉菜單暫存，直接改的菜單列會出現');
+assert.ok(gc.get({ action: 'records' }).records.some(r => r.id === 'hand'), '寫入清掉紀錄暫存，直接改的紀錄列會出現');
 gc.post({ op: 'delete', id: 'warm' });
 assert.strictEqual(gc.get({ date: '2026-12-08' }).logged.some(r => r.id === 'warm'), false, '撤銷後快取失效，這一組消失');
-gc.forgetCache();
-assert.strictEqual(gc.get({ date: '2026-12-18' }).items.length, 1, 'TTL 過了才看得到直接改的菜單');
-assert.ok(gc.get({ action: 'records' }).records.some(r => r.id === 'hand'), 'TTL 過了才看得到直接改的紀錄');
+// 復原就是再記一次同一組，然後還能再刪。兩次寫入都要清暫存。
+gc.post({ op: 'log', id: 'warm', date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 1, weight: 35, unit: 'kg', reps: 6 });
+assert.strictEqual(gc.get({ date: '2026-12-08' }).logged.filter(r => r.id === 'warm')[0].reps, 6, '復原再記一組後看得到');
+gc.post({ op: 'delete', id: 'warm' });
+assert.strictEqual(gc.get({ date: '2026-12-08' }).logged.some(r => r.id === 'warm'), false, '復原之後再刪，暫存也清掉');
 
 // 切塊：備註長過一塊時仍能從快取還原；長到放不進去就略過，不要把讀取弄失敗。
 const chunky = loadGas();

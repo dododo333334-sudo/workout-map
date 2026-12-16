@@ -15,8 +15,8 @@ var LOG_HEAD = ['日期', '課表', '動作', '第幾組', '重量', '單位', '
 var ORDER_HELP = '「紀錄」的「實際順序」由網頁自動寫入：1 是 Adam 這天第一個開始做的動作，2 是第二個（同一動作每一組相同）。跟「菜單」的建議順序不一定一樣，可以用來判斷實際訓練順序和強度。舊紀錄沒有這欄也沒關係，請不要改它。';
 var TZ = 'Asia/Taipei';
 // 試算表讀取快取約 5 分鐘。單鍵上限 100KB，太大就切塊；再大就略過，改每次讀表。
-// 菜單和紀錄分開放。記組、撤銷會清掉紀錄快取，所以剛存的一組不會被舊快取蓋掉。
-// Luna／Adam 直接改試算表，最久要等這段時間才會出現在網頁上。
+// 菜單和紀錄分開放。記一組、刪除、撤銷、復原都會把兩份暫存清掉。
+// 沒有人寫入時，Luna／Adam 直接改試算表，最久要等這段時間才會出現在網頁上。
 var CACHE_TTL_SEC = 300;
 var CACHE_GEN_TTL_SEC = 21600;
 var CACHE_CHUNK_CHARS = 30000;
@@ -163,8 +163,9 @@ function doPost(e) {
         done.push({ id: op && op.id, error: err.message });
       }
     });
-    // 記一組、改一組、撤銷都走這裡。寫完就讓紀錄快取失效，下一筆讀取才不會拿回舊的。
-    invalidateLogCache_();
+    // 記一組、改一組、撤銷、刪掉之後把後面組號往前補，都走這裡。
+    // 寫完就清掉菜單和紀錄的暫存，下一筆讀取才不會拿回舊的。
+    invalidateReadCache_();
     return json_({ result: 'success', done: done });
   } catch (err) {
     return json_({ result: 'error', error: '寫入失敗：' + err.message });
@@ -424,23 +425,27 @@ function newCacheGen_() {
   return String(new Date().getTime()) + '-' + Math.floor(Math.random() * 1000000000);
 }
 
-// 沒有世代標記時用 '0'。寫入會換成新的標記，舊資料留在舊鍵上，讀的人不會再拿到。
+// 沒有世代標記時用 '0'。這裡只讀、不寫回：讀取若把舊標記再存一次，會把剛剛清掉的暫存救活。
 function cacheGen_(kind) {
   try {
-    var cache = scriptCache_();
-    var key = cacheGenKey_(kind);
-    var gen = cache.get(key);
-    if (!gen) return '0';
-    try { cache.put(key, gen, CACHE_GEN_TTL_SEC); } catch (err) {}
-    return gen;
+    return scriptCache_().get(cacheGenKey_(kind)) || '0';
   } catch (err) {
     return '0';
   }
 }
 
-function invalidateLogCache_() {
+function invalidateReadCache_() {
   try {
-    scriptCache_().put(cacheGenKey_('log'), newCacheGen_(), CACHE_GEN_TTL_SEC);
+    var cache = scriptCache_();
+    ['log', 'menu'].forEach(function (kind) {
+      var key = cacheGenKey_(kind);
+      var old = cache.get(key) || '0';
+      cache.put(key, newCacheGen_(), CACHE_GEN_TTL_SEC);
+      var base = cacheBase_(kind, old);
+      var keys = [base + ':m'];
+      for (var i = 0; i < CACHE_MAX_CHUNKS; i++) keys.push(base + ':' + i);
+      try { cache.removeAll(keys); } catch (err) {}
+    });
   } catch (err) {}
 }
 
