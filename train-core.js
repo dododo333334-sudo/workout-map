@@ -364,6 +364,138 @@
     });
   }
 
+  function isoParts_(iso) {
+    var p = String(iso || '').split('-');
+    if (p.length !== 3) return null;
+    var y = Number(p[0]), m = Number(p[1]), d = Number(p[2]);
+    if (!y || m < 1 || m > 12 || d < 1 || d > 31) return null;
+    return { y: y, m: m, d: d };
+  }
+
+  function isoFromDate_(dt) {
+    return dt.getFullYear() + '-' + ('0' + (dt.getMonth() + 1)).slice(-2) + '-' + ('0' + dt.getDate()).slice(-2);
+  }
+
+  function shiftIso_(iso, days) {
+    var p = isoParts_(iso);
+    if (!p) return iso;
+    var dt = new Date(p.y, p.m - 1, p.d);
+    dt.setDate(dt.getDate() + days);
+    return isoFromDate_(dt);
+  }
+
+  // 今天所在的週一到週日，再往前後各墊幾天。pad 2 是 11 天，給後端 14 天上限留餘裕。
+  function prefetchWindow(today, padDays) {
+    var pad = padDays == null ? 2 : padDays;
+    var p = isoParts_(today);
+    if (!p) return { from: today, to: today, dates: today ? [today] : [] };
+    var dt = new Date(p.y, p.m - 1, p.d);
+    var weekday = dt.getDay();
+    var mondayDelta = weekday === 0 ? -6 : 1 - weekday;
+    var from = shiftIso_(today, mondayDelta - pad);
+    var to = shiftIso_(today, mondayDelta + 6 + pad);
+    var dates = [];
+    var cursor = from;
+    while (cursor <= to && dates.length < 21) {
+      dates.push(cursor);
+      cursor = shiftIso_(cursor, 1);
+    }
+    return { from: from, to: to, dates: dates };
+  }
+
+  // 舊後端不認得 menuRange：有的回「不認得的動作」，更舊的會把不明 action 當成一份菜單。
+  function menuRangeUnsupported(data, errMessage) {
+    if (errMessage) {
+      var msg = String(errMessage);
+      if (msg.indexOf('不認得') >= 0) return true;
+      return false;
+    }
+    if (!data || data.result !== 'success') return false;
+    if (data.menus && typeof data.menus === 'object') return false;
+    return true;
+  }
+
+  // 把伺服器回的當天紀錄和手機上較新的合併。
+  // trustServer：這次請求開始之後沒有新的本地寫入，伺服器那份可以當底。
+  // 不信任時，本地有的列蓋過伺服器（剛存的不會消失），伺服器多出來的列仍保留。
+  // inflight／queue 的 log 會補上或蓋掉同一 id；delete 會拿掉。tombstones 是已撤銷、還沒被伺服器確認的 id。
+  function mergeMenuLogged(serverLogged, localLogged, queueOps, opts) {
+    opts = opts || {};
+    var trust = !!opts.trustServer;
+    var inflight = opts.inflight || [];
+    var tombs = opts.tombstones || [];
+    var byId = {};
+    var order = [];
+    function put(row) {
+      if (!row || row.id == null || row.id === '') return;
+      var id = String(row.id);
+      if (!Object.prototype.hasOwnProperty.call(byId, id)) order.push(id);
+      byId[id] = row;
+    }
+    (serverLogged || []).forEach(put);
+    if (!trust) (localLogged || []).forEach(put);
+    function apply(op) {
+      if (!op || op.id == null || op.id === '') return;
+      var id = String(op.id);
+      if (op.op === 'delete') {
+        delete byId[id];
+        return;
+      }
+      if (op.op === 'log') {
+        if (!Object.prototype.hasOwnProperty.call(byId, id)) order.push(id);
+        byId[id] = op;
+      }
+    }
+    inflight.forEach(apply);
+    (queueOps || []).forEach(apply);
+    var revived = {};
+    inflight.concat(queueOps || []).forEach(function (op) {
+      if (op && op.op === 'log' && op.id != null) revived[String(op.id)] = true;
+    });
+    tombs.forEach(function (t) {
+      if (!t || t.id == null) return;
+      var id = String(t.id);
+      if (revived[id]) return;
+      delete byId[id];
+    });
+    return order.filter(function (id) { return Object.prototype.hasOwnProperty.call(byId, id); }).map(function (id) { return byId[id]; });
+  }
+
+  // 同時最多跑 limit 個。一個失敗就整批失敗；呼叫端要自己接住單日的錯誤。
+  function mapPool(items, limit, worker) {
+    var list = Array.isArray(items) ? items : [];
+    var width = Math.max(1, Number(limit) || 1);
+    return new Promise(function (resolve, reject) {
+      var out = new Array(list.length);
+      var next = 0;
+      var active = 0;
+      var failed = false;
+      if (!list.length) { resolve(out); return; }
+      function launch() {
+        if (failed) return;
+        while (active < width && next < list.length) {
+          (function (idx) {
+            var item = list[idx];
+            active += 1;
+            var pending;
+            try { pending = worker(item, idx); } catch (err) { pending = Promise.reject(err); }
+            Promise.resolve(pending).then(function (value) {
+              out[idx] = value;
+              active -= 1;
+              if (next >= list.length && active === 0) resolve(out);
+              else launch();
+            }, function (err) {
+              failed = true;
+              reject(err);
+            });
+          })(next);
+          next += 1;
+        }
+      }
+      launch();
+    });
+  }
+
   var api = {
     DEFAULTS: DEFAULTS, INPUT_LIMITS: INPUT_LIMITS,
     remainingMs: remainingMs, shiftEnd: shiftEnd, clockText: clockText, firstNumber: firstNumber,
@@ -374,7 +506,9 @@
     sanitizeWeight: sanitizeWeight, sanitizeReps: sanitizeReps, parseSetInput: parseSetInput,
     setRecords: setRecords, coachLabel: coachLabel,
     assignOrder: assignOrder, sessionSummary: sessionSummary, summaryLine: summaryLine,
-    alarmPending: alarmPending, ringDash: ringDash
+    alarmPending: alarmPending, ringDash: ringDash,
+    prefetchWindow: prefetchWindow, menuRangeUnsupported: menuRangeUnsupported,
+    mergeMenuLogged: mergeMenuLogged, mapPool: mapPool
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WMTrain = api;

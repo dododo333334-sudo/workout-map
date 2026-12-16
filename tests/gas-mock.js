@@ -5,7 +5,7 @@ const vm = require('vm');
 
 const makeSheet = name => {
   const sh = {
-    name, data: [], frozen: 0,
+    name, data: [], frozen: 0, reads: 0,
     getLastRow: () => sh.data.length,
     maxRows: 1000,
     getMaxRows: () => sh.maxRows,
@@ -22,11 +22,14 @@ const makeSheet = name => {
           line.forEach((v, c) => { sh.data[row + r - 1][col + c - 1] = v; });
         });
       },
-      getValues: () => Array.from({ length: nrows }, (_, r) =>
-        Array.from({ length: ncols }, (_, c) => {
-          const v = (sh.data[row + r - 1] || [])[col + c - 1];
-          return v === undefined ? '' : v;
-        })),
+      getValues: () => {
+        sh.reads += 1;
+        return Array.from({ length: nrows }, (_, r) =>
+          Array.from({ length: ncols }, (_, c) => {
+            const v = (sh.data[row + r - 1] || [])[col + c - 1];
+            return v === undefined ? '' : v;
+          }));
+      },
       setNumberFormat: () => {}
     })
   };
@@ -42,14 +45,44 @@ const loadGas = () => {
     deleteSheet: s => { delete sheets[s.name]; }
   };
   const pad = n => String(n).padStart(2, '0');
+  const cacheStore = new Map();
+  const now = () => Date.now();
+  const cache = {
+    get(key) {
+      const hit = cacheStore.get(key);
+      if (!hit) return null;
+      if (hit.exp && hit.exp <= now()) { cacheStore.delete(key); return null; }
+      return hit.value;
+    },
+    getAll(keys) {
+      const out = {};
+      keys.forEach(k => {
+        const v = cache.get(k);
+        if (v != null) out[k] = v;
+      });
+      return out;
+    },
+    put(key, value, ttl) {
+      if (typeof value !== 'string') throw new Error('cache value must be string');
+      if (value.length > 100000) throw new Error('cache value too big');
+      cacheStore.set(key, { value, exp: ttl ? now() + ttl * 1000 : 0 });
+    },
+    putAll(obj, ttl) {
+      Object.keys(obj).forEach(k => cache.put(k, obj[k], ttl));
+    },
+    remove(key) { cacheStore.delete(key); },
+    removeAll(keys) { keys.forEach(k => cacheStore.delete(k)); }
+  };
   const ctx = {
     console, JSON, Math, Date, Object, Array, String, Number, isFinite, isNaN,
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    CacheService: { getScriptCache: () => cache },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ content: s, setMimeType() { return this; } }) },
     Utilities: {
       formatDate: (d, tz, f) => {
-        const t = new Date(d.getTime() + 8 * 3600e3);
+        const shift = tz === 'UTC' ? 0 : 8 * 3600e3;
+        const t = new Date(d.getTime() + shift);
         const day = t.getUTCFullYear() + '-' + pad(t.getUTCMonth() + 1) + '-' + pad(t.getUTCDate());
         return f === 'yyyy-MM-dd' ? day : day + ' ' + pad(t.getUTCHours()) + ':' + pad(t.getUTCMinutes()) + ':' + pad(t.getUTCSeconds());
       }
@@ -60,7 +93,9 @@ const loadGas = () => {
   return {
     ctx, sheets,
     get: parameter => JSON.parse(ctx.doGet({ parameter }).content),
-    post: body => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).content)
+    post: body => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).content),
+    forgetCache: () => cacheStore.clear(),
+    bumpGen: kind => cache.put('wm:v1:' + kind + ':gen', 'bumped-' + Math.random(), 21600)
   };
 };
 module.exports = { loadGas };

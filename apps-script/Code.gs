@@ -14,6 +14,15 @@ var MENU_HEAD = ['日期', '課表', '順序', '動作', '組數', '目標次數
 var LOG_HEAD = ['日期', '課表', '動作', '第幾組', '重量', '單位', '每邊', '次數', '時間戳', '備註', 'ID', '實際順序'];
 var ORDER_HELP = '「紀錄」的「實際順序」由網頁自動寫入：1 是 Adam 這天第一個開始做的動作，2 是第二個（同一動作每一組相同）。跟「菜單」的建議順序不一定一樣，可以用來判斷實際訓練順序和強度。舊紀錄沒有這欄也沒關係，請不要改它。';
 var TZ = 'Asia/Taipei';
+// 試算表讀取快取約 5 分鐘。單鍵上限 100KB，太大就切塊；再大就略過，改每次讀表。
+// 菜單和紀錄分開放。記一組、刪除、撤銷、復原都會把兩份暫存清掉。
+// 沒有人寫入時，Luna／Adam 直接改試算表，最久要等這段時間才會出現在網頁上。
+var CACHE_TTL_SEC = 300;
+var CACHE_GEN_TTL_SEC = 21600;
+var CACHE_CHUNK_CHARS = 30000;
+var CACHE_MAX_CHUNKS = 8;
+var CACHE_MAX_BYTES = 90000;
+var MENU_RANGE_MAX = 14;
 
 // 初始菜單：照 workout-map 最近一次實際用的機器和重量；Luna 之後直接改或往下加。
 var SEED_MENU = [
@@ -89,14 +98,16 @@ function doGet(e) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sh = ensureSheets_(ss);
     var today = p.today && isIso_(p.today) ? p.today : todayIso_();
-    var menu = readMenu_(sh.menu);
-    var records = readLog_(sh.log);
+    var loaded = loadSheetsCached_(sh);
+    var menu = loaded.menu;
+    var records = loaded.records;
     if (p.action === 'records') return json_({ result: 'success', records: records });
     var dates = menuDates_(menu);
     if (p.action === 'dates') return json_({ result: 'success', dates: dates, today: today });
     // 'menu'（或沒有 action）就是讀當天菜單；其他 action 一律明確報錯，不要靜靜回菜單。
     // train.js 用的 action 都要在這裡出現，scripts/checks/actions.js 會對照，少了就讓 check.sh 失敗。
     if (p.action === 'menu' || !p.action) return json_(menuResponse_(menu, records, dates, today, p));
+    if (p.action === 'menuRange') return json_(menuRangeResponse_(menu, records, dates, today, p));
     return json_({ result: 'error', error: '不認得的動作：' + p.action });
   } catch (err) {
     return json_({ result: 'error', error: '讀取失敗：' + err.message });
@@ -114,6 +125,23 @@ function menuResponse_(menu, records, dates, today, p) {
     logged: records.filter(function (r) { return r.date === date; }),
     last: lastResults_(records, names, date)
   };
+}
+
+// 一次讀一段日期的菜單。每一天的形狀跟 action=menu 一樣，舊的 menu 回應不變。
+// 含頭尾最多 MENU_RANGE_MAX 天，避免一次把整本紀錄算太久。
+function menuRangeResponse_(menu, records, dates, today, p) {
+  if (!isRealIso_(p.from) || !isRealIso_(p.to)) return { result: 'error', error: '日期格式不對' };
+  if (p.from > p.to) return { result: 'error', error: '結束日期要比開始日期晚' };
+  var days = inclusiveDays_(p.from, p.to);
+  if (days > MENU_RANGE_MAX) return { result: 'error', error: '一次最多讀 ' + MENU_RANGE_MAX + ' 天' };
+  var menus = {};
+  var cursor = p.from;
+  while (cursor <= p.to) {
+    menus[cursor] = menuResponse_(menu, records, dates, today, { date: cursor });
+    cursor = shiftIso_(cursor, 1);
+    if (Object.keys(menus).length > MENU_RANGE_MAX) break;
+  }
+  return { result: 'success', today: today, from: p.from, to: p.to, dates: dates, menus: menus };
 }
 
 function doPost(e) {
@@ -135,6 +163,9 @@ function doPost(e) {
         done.push({ id: op && op.id, error: err.message });
       }
     });
+    // 記一組、改一組、撤銷、刪掉之後把後面組號往前補，都走這裡。
+    // 寫完就清掉菜單和紀錄的暫存，下一筆讀取才不會拿回舊的。
+    invalidateReadCache_();
     return json_({ result: 'success', done: done });
   } catch (err) {
     return json_({ result: 'error', error: '寫入失敗：' + err.message });
@@ -357,4 +388,151 @@ function todayIso_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd')
 function stamp_(d) { return Utilities.formatDate(isNaN(d.getTime()) ? new Date() : d, TZ, 'yyyy-MM-dd HH:mm:ss'); }
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function isRealIso_(s) {
+  if (!isIso_(s)) return false;
+  var p = s.split('-');
+  var y = Number(p[0]), m = Number(p[1]), d = Number(p[2]);
+  var dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function inclusiveDays_(from, to) {
+  var a = utcDay_(from), b = utcDay_(to);
+  return Math.round((b - a) / 86400000) + 1;
+}
+
+function utcDay_(iso) {
+  var p = iso.split('-');
+  return Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+}
+
+function shiftIso_(iso, days) {
+  var dt = new Date(utcDay_(iso) + days * 86400000);
+  var m = dt.getUTCMonth() + 1;
+  var d = dt.getUTCDate();
+  return dt.getUTCFullYear() + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2);
+}
+
+function scriptCache_() {
+  return CacheService.getScriptCache();
+}
+
+function cacheGenKey_(kind) { return 'wm:v1:' + kind + ':gen'; }
+
+function newCacheGen_() {
+  return String(new Date().getTime()) + '-' + Math.floor(Math.random() * 1000000000);
+}
+
+// 沒有世代標記時用 '0'。這裡只讀、不寫回：讀取若把舊標記再存一次，會把剛剛清掉的暫存救活。
+function cacheGen_(kind) {
+  try {
+    return scriptCache_().get(cacheGenKey_(kind)) || '0';
+  } catch (err) {
+    return '0';
+  }
+}
+
+function invalidateReadCache_() {
+  try {
+    var cache = scriptCache_();
+    ['log', 'menu'].forEach(function (kind) {
+      var key = cacheGenKey_(kind);
+      var old = cache.get(key) || '0';
+      cache.put(key, newCacheGen_(), CACHE_GEN_TTL_SEC);
+      var base = cacheBase_(kind, old);
+      var keys = [base + ':m'];
+      for (var i = 0; i < CACHE_MAX_CHUNKS; i++) keys.push(base + ':' + i);
+      try { cache.removeAll(keys); } catch (err) {}
+    });
+  } catch (err) {}
+}
+
+function cacheBase_(kind, gen) { return 'wm:v1:' + kind + ':' + gen; }
+
+function cacheRead_(kind) {
+  try {
+    var cache = scriptCache_();
+    var gen = cacheGen_(kind);
+    var base = cacheBase_(kind, gen);
+    var metaRaw = cache.get(base + ':m');
+    if (!metaRaw) return { hit: false, gen: gen };
+    var meta = JSON.parse(metaRaw);
+    if (!meta || !(meta.n > 0) || meta.n > CACHE_MAX_CHUNKS) return { hit: false, gen: gen };
+    var keys = [];
+    for (var i = 0; i < meta.n; i++) keys.push(base + ':' + i);
+    var got = cache.getAll(keys) || {};
+    var parts = [];
+    for (var j = 0; j < meta.n; j++) {
+      var part = got[keys[j]];
+      if (part == null || part === '') return { hit: false, gen: gen };
+      parts.push(part);
+    }
+    var json = parts.join('');
+    if (meta.len != null && json.length !== meta.len) return { hit: false, gen: gen };
+    return { hit: true, gen: gen, value: JSON.parse(json) };
+  } catch (err) {
+    return { hit: false, gen: '0' };
+  }
+}
+
+function utf8Bytes_(s) {
+  var n = 0;
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xD800 && c <= 0xDBFF) { n += 4; i++; }
+    else n += 3;
+  }
+  return n;
+}
+
+function chunkString_(s) {
+  var size = CACHE_CHUNK_CHARS;
+  var n = Math.ceil(s.length / size) || 1;
+  if (n > CACHE_MAX_CHUNKS) return null;
+  var out = [];
+  for (var i = 0; i < n; i++) {
+    var part = s.substring(i * size, (i + 1) * size);
+    if (utf8Bytes_(part) > CACHE_MAX_BYTES) return null;
+    out.push(part);
+  }
+  return out;
+}
+
+// genAtStart 是開始讀表時的世代。中間如果有人寫入，世代會變，這份舊資料就不能存進去。
+function cacheWrite_(kind, value, genAtStart) {
+  try {
+    var cache = scriptCache_();
+    if (cacheGen_(kind) !== genAtStart) return;
+    var json = JSON.stringify(value);
+    var chunks = chunkString_(json);
+    if (!chunks) return;
+    var base = cacheBase_(kind, genAtStart);
+    var payload = {};
+    for (var i = 0; i < chunks.length; i++) payload[base + ':' + i] = chunks[i];
+    var meta = JSON.stringify({ n: chunks.length, len: json.length });
+    if (utf8Bytes_(meta) > CACHE_MAX_BYTES) return;
+    payload[base + ':m'] = meta;
+    if (cacheGen_(kind) !== genAtStart) return;
+    cache.putAll(payload, CACHE_TTL_SEC);
+  } catch (err) {}
+}
+
+function loadSheetsCached_(sh) {
+  var menuPack = cacheRead_('menu');
+  var logPack = cacheRead_('log');
+  var menu = menuPack.hit ? menuPack.value : null;
+  var records = logPack.hit ? logPack.value : null;
+  if (!menu) {
+    menu = readMenu_(sh.menu);
+    cacheWrite_('menu', menu, menuPack.gen);
+  }
+  if (!records) {
+    records = readLog_(sh.log);
+    cacheWrite_('log', records, logPack.gen);
+  }
+  return { menu: menu, records: records };
 }

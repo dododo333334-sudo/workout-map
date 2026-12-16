@@ -26,6 +26,10 @@
       <label class="today-current">
         <span class="today-date" id="today-date">—</span>
         <span class="today-day" id="today-day"></span>
+        <span id="today-refresh" class="today-refresh" hidden aria-live="polite">
+          <span class="today-spin" aria-hidden="true"></span>
+          <span>更新中</span>
+        </span>
         <select id="today-pick" class="today-pick" aria-label="選擇菜單日期"></select>
       </label>
       <button type="button" class="today-step" id="today-next" aria-label="下一次菜單">›</button>
@@ -35,6 +39,12 @@
       <button type="button" id="today-retry" class="today-retry">重試</button>
     </div>
     <button type="button" id="today-sync" class="today-sync"></button>
+    <div id="today-loading" class="today-loading" hidden role="status" aria-live="polite">
+      <span class="today-spin" aria-hidden="true"></span>
+      <span id="today-loading-text">讀取菜單中…</span>
+      <span class="today-skel" aria-hidden="true"></span>
+      <span class="today-skel" aria-hidden="true"></span>
+    </div>
     <ol id="today-list" class="today-list"></ol>
     <button type="button" id="today-add-ex" class="tx-add today-add-ex" hidden>＋ 加一個動作</button>
     <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」；今天不想做的動作按「跳過」就可以拿掉，只影響這個畫面，不會動菜單和已記的組數，復原或重新整理就會回來。多按了一組，點那組右邊的 ✕，再點一次「確定」就會刪掉，已經存進試算表的也會一起刪，後面的組數會自動往前補。</p>
