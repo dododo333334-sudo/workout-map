@@ -45,9 +45,12 @@
     '器械坐姿上胸推（掛槓片）': INCLINE,
     '插銷式上斜胸推': INCLINE,
     '器械斜躺肩推（插銷）': [['前三角', '中三角'], ['肱三頭', '上胸']],
+    '腿伸屈機': [['股四頭'], []],
     '蝴蝶機反向飛鳥': REAR,
     '反向飛鳥（第二台）': REAR,
     '站立式側平舉機（插銷）': [['中三角'], ['斜方肌上部']],
+    '器械側平舉': [['中三角'], ['斜方肌上部']],
+    '器械二頭彎舉': [['肱二頭'], ['肱肌', '前臂']],
     'Cable 三頭下壓': [['肱三頭'], []],
     'Cable 二頭彎舉（繩索）': [['肱二頭'], ['肱肌', '前臂']],
     '坐姿腿彎舉': [['腿後肌群'], ['小腿腓腸肌']],
@@ -91,6 +94,7 @@
   function normName(v) { return String(v || '').toLowerCase().replace(/\s+/g, ''); }
 
   function musclesOf(machine) {
+    if (window.WMTrain && window.WMTrain.canonicalName) machine = window.WMTrain.canonicalName(machine);
     if (EXACT[machine]) return EXACT[machine];
     // 名稱包含課表動作（或被包含）就用課表的肌群，取最長的那個。
     var name = normName(machine);
@@ -139,7 +143,8 @@
       if (!session || !/^\d{4}-\d{2}-\d{2}$/.test(session.date || '')) return;
       arr(session.exercises).forEach(function (ex) {
         if (!ex || !ex.machine) return;
-        var m = map[ex.machine] || (map[ex.machine] = { name: ex.machine, byDate: {}, entries: [] });
+        var machineName = window.WMTrain && window.WMTrain.canonicalName ? window.WMTrain.canonicalName(ex.machine) : ex.machine;
+        var m = map[machineName] || (map[machineName] = { name: machineName, byDate: {}, entries: [] });
         var entry = m.byDate[session.date];
         if (!entry) {
           entry = m.byDate[session.date] = { date: session.date, sets: [] };
@@ -288,9 +293,10 @@
         arr(day && day.exercises).forEach(function (ex) {
           var level = regionsOf(ex.primary).indexOf(region) >= 0 ? '主要'
             : regionsOf(ex.secondary).indexOf(region) >= 0 ? '次要' : '';
-          if (level && !seen[ex.name]) {
-            seen[ex.name] = 1;
-            program.push({ name: ex.name, sets: ex.sets, level: level });
+          var programName = window.WMTrain && window.WMTrain.canonicalName ? window.WMTrain.canonicalName(ex.name) : ex.name;
+          if (level && !seen[programName]) {
+            seen[programName] = 1;
+            program.push({ name: programName, sets: ex.sets, level: level });
           }
         });
       });
@@ -456,6 +462,18 @@
       else window.WMToday.hide();
     }
   }
+  // 開啟連結一律先進今日訓練：網址帶 #map（上次停在肌群圖、舊連結）也先換成 #today，
+  // 之後在頁面裡點「肌群圖」照常切換，不受影響。
+  function forceTodayOnLoad() {
+    if (location.hash === '#today') return;
+    try {
+      history.replaceState(null, '', '#today');
+    } catch (err) {
+      ignoreHashPaint = true;
+      location.hash = 'today';
+      window.setTimeout(function () { ignoreHashPaint = false; }, 50);
+    }
+  }
   function navigate(hash) {
     if (location.hash !== '#' + hash) {
       ignoreHashPaint = true;
@@ -500,6 +518,7 @@
       if (sheetState.machine) renderChart();
       else if (sheetState.region) renderMuscle();
     });
+    forceTodayOnLoad();
     paint();
   }
 

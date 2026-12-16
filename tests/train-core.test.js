@@ -194,4 +194,41 @@ fs.writeFileSync(tmp, 'window.TRAINING_LOG = ' + JSON.stringify(sessions) + ';')
 require('child_process').execFileSync('node', [path.join(__dirname, '..', 'scripts/checks/wm_lint.js'), tmp]);
 vm.runInNewContext(fs.readFileSync(tmp, 'utf8'), { window: {} });
 
+// 動作名字合併：舊寫法、簡稱、大小寫都對回現在菜單在用的名字；不同機器不要合併
+assert.strictEqual(T.canonicalName('坐姿器械胸推'), '坐姿器械胸推（掛槓片）');
+assert.strictEqual(T.canonicalName('滑輪下拉'), '滑輪下拉（橫握把）');
+assert.strictEqual(T.canonicalName('側平舉'), '器械側平舉');
+assert.strictEqual(T.canonicalName('cable 三頭下壓'), 'Cable 三頭下壓');
+assert.strictEqual(T.canonicalName('CABLE 三頭下壓'), 'Cable 三頭下壓');
+assert.strictEqual(T.canonicalName('cable 二頭彎舉'), 'Cable 二頭彎舉（繩索）');
+assert.strictEqual(T.canonicalName('坐姿划船機'), '坐姿划船機（插銷）');
+assert.strictEqual(T.canonicalName('器械上斜胸推'), '插銷式上斜胸推');
+assert.strictEqual(T.canonicalName('坐姿器械胸推(掛槓片)'), '坐姿器械胸推（掛槓片）', '半形括號也對得回來');
+assert.strictEqual(T.canonicalName('划船（公斤機）'), '划船（公斤機）', '不同機器不要合併');
+assert.strictEqual(T.canonicalName('器械二頭彎舉'), '器械二頭彎舉', '不同機器不要合併');
+assert.strictEqual(T.canonicalName('跑步機'), '跑步機', '對應不到就原樣回傳');
+
+// 舊名字寫的紀錄會併到現在的名字底下：上次成績、當天紀錄、課表卡片都一樣
+assert.strictEqual(T.lastFromRecords([
+  { exercise: '坐姿器械胸推', date: '2026-12-07', set: 1, weight: 35, unit: 'lb', reps: 10 }
+], '坐姿器械胸推（掛槓片）', '2026-12-08').date, '2026-12-07');
+assert.deepStrictEqual(Object.keys(T.setRecords(
+  [{ exercise: '坐姿器械胸推', set: 1, id: 's1', weight: 35, unit: 'lb', reps: 10 }],
+  [], '2026-12-08')), ['坐姿器械胸推（掛槓片）|1']);
+// 刪一組後面的組往前補號：delete s2 + log s3 set=2，舊的第 3 組位置不能留著
+const renumbered = T.setRecords(
+  [{ exercise: '腿推機', set: 2, id: 's2', weight: 270, unit: 'lb', reps: 10 },
+   { exercise: '腿推機', set: 3, id: 's3', weight: 270, unit: 'lb', reps: 8 }],
+  [{ op: 'delete', id: 's2', date: '2026-12-08', exercise: '腿推機', set: 2 },
+   { op: 'log', id: 's3', date: '2026-12-08', exercise: '腿推機', set: 2, weight: 270, unit: 'lb', reps: 8 }],
+  '2026-12-08');
+assert.deepStrictEqual(Object.keys(renumbered), ['腿推機|2']);
+assert.strictEqual(renumbered['腿推機|2'].id, 's3');
+const mergedCards = T.buildCards(
+  [{ exercise: '坐姿器械胸推', sets: 3, reps: '8-10', rest: 165, weight: 35, unit: 'lb', perSide: true }],
+  {}, [{ exercise: '滑輪下拉', set: 1, unit: 'lb', reps: 10 }]);
+assert.strictEqual(mergedCards[0].name, '坐姿器械胸推（掛槓片）');
+assert.strictEqual(mergedCards[0].planned, '坐姿器械胸推（掛槓片）');
+assert.strictEqual(mergedCards[1].name, '滑輪下拉（橫握把）');
+
 console.log('train-core ok');

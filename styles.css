@@ -220,7 +220,7 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 }
 .tx-sets { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
 .tx-set {
-  display: grid; grid-template-columns: 22px minmax(0, 1.75fr) minmax(0, 0.9fr) 72px; gap: 6px; align-items: center;
+  display: grid; grid-template-columns: 22px minmax(0, 1.75fr) minmax(0, 0.9fr) 64px 40px; gap: 6px; align-items: center;
   padding: 6px; border-radius: 12px; background: #fafbfc; border: 1.5px solid var(--line);
   transition: background .3s, border-color .3s;
 }
@@ -264,7 +264,14 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
   width: 100%; min-height: 48px; margin-top: 8px; border: 1.5px dashed var(--line); border-radius: 12px; background: none;
   color: var(--muted); font: inherit; font-weight: 700; cursor: pointer;
 }
-.today-step:focus-visible, .tx-done:focus-visible, .tx-add:focus-visible, .rest-btn:focus-visible, .today-retry:focus-visible, .tx-skip:focus-visible, .undo-bar button:focus-visible, .today-skipped button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* 刪一組：先點 ✕ 變成紅色「確定」，再點一次才真的刪，避免練的時候誤觸。 */
+.tx-del {
+  min-height: 52px; padding: 0; border: 1.5px solid var(--line); border-radius: 12px; background: #fff;
+  color: var(--muted); font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; transition: background .2s, color .2s, border-color .2s;
+}
+.tx-del.is-armed { background: var(--primary); border-color: var(--primary); color: #fff; font-size: .8rem; }
+.today-step:focus-visible, .tx-done:focus-visible, .tx-del:focus-visible, .tx-add:focus-visible, .rest-btn:focus-visible, .today-retry:focus-visible, .tx-skip:focus-visible, .undo-bar button:focus-visible, .today-skipped button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 .rest {
   position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 20;
@@ -342,7 +349,7 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 .done-ok:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) {
   .rest, .tx-set.is-done .tx-done, .tx-set.is-pop, .rest.is-over .rest-time, .tx-card.is-just-done, .tx-card.is-enter, .is-num-bump, .done-card, .done-bit, .rest.is-alert, .rest-flash.is-on, .undo-bar { animation: none; }
-  .today-toast, .tx-done, .rest-btn, .today-step, .done-ok, .tx-card, .tx-name, .rest-ring, .tx-skip { transition: none; }
+  .today-toast, .tx-done, .tx-del, .rest-btn, .today-step, .done-ok, .tx-card, .tx-name, .rest-ring, .tx-skip { transition: none; }
   .done-bit { opacity: 0; }
   .tx-card.is-enter { opacity: 1; transform: none; }
 }

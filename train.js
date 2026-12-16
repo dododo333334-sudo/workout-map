@@ -109,12 +109,16 @@
     if (flushing || !pending.length) { paintSync(); return Promise.resolve(); }
     flushing = true;
     paintSync();
+    var sent = false;
     return postOps(pending).then(function () {
+      sent = true;
       writeJson(KEY_QUEUE, T.queueDrop(queue(), pending));
       loadRecords();
     }, function () {}).then(function () {
       flushing = false;
       paintSync();
+      // 送出途中又排了新的（例如刪一組、後面的組號往前移），接著送，不要等 30 秒後的重送。
+      if (sent && queue().length) return flush();
     });
   }
   function paintSync() {
@@ -159,8 +163,13 @@
 
   function lastFor(name) {
     var date = state.data.date;
-    return T.lastFromRecords(allRecords(), name, date) ||
-      (state.data.last && state.data.last[name]) || T.lastFromLog(window.TRAINING_LOG, name, date);
+    var fromRecords = T.lastFromRecords(allRecords(), name, date);
+    if (fromRecords) return fromRecords;
+    var last = state.data.last || {};
+    if (last[name]) return last[name];
+    var key = Object.keys(last).filter(function (k) { return T.canonicalName(k) === T.canonicalName(name); })[0];
+    if (key) return last[key];
+    return T.lastFromLog(window.TRAINING_LOG, name, date);
   }
 
   /* ---------- 當天的臨時修改（換動作、加動作、單位、每邊），存在手機 ---------- */
@@ -168,7 +177,10 @@
     var all = readJson(KEY_EDITS, {});
     var e = all[state.data.date] || {};
     e.rename = e.rename || {}; e.unit = e.unit || {}; e.perSide = e.perSide || {}; e.added = e.added || [];
-    e.orders = e.orders || {};
+    e.setCounts = e.setCounts || {}; // 加過／刪過組數後，這張卡片要顯示幾組
+    var orders = {};
+    Object.keys(e.orders || {}).forEach(function (k) { orders[T.canonicalName(k)] = e.orders[k]; });
+    e.orders = orders;
     return e;
   }
   function saveEdits(e) {
@@ -180,7 +192,7 @@
   function exerciseNames() {
     var seen = {};
     var out = [];
-    function add(n) { n = String(n || '').trim(); if (n && !seen[n]) { seen[n] = 1; out.push(n); } }
+    function add(n) { n = T.canonicalName(n); if (n && !seen[n]) { seen[n] = 1; out.push(n); } }
     ((state.data && state.data.items) || []).forEach(function (it) { add(it.exercise); });
     (window.TRAINING_LOG || []).slice().reverse().forEach(function (s) {
       (s.exercises || []).forEach(function (ex) { add(ex.machine); });
@@ -464,20 +476,60 @@
     var used = Object.keys(records).filter(function (k) {
       return k.slice(0, k.lastIndexOf('|')) === card.name;
     }).map(function (k) { return Number(k.split('|').pop()); });
-    var count = Math.max(card.sets, Math.max.apply(null, [0].concat(used)));
+    var savedCount = readEdits().setCounts[card.key];
+    var count = savedCount != null
+      ? Math.max(savedCount, Math.max.apply(null, [0].concat(used)))
+      : Math.max(card.sets, Math.max.apply(null, [0].concat(used)));
     var rows = make('ol', 'tx-sets');
-    for (var n = 1; n <= count; n++) rows.appendChild(setRow(card, setup, n, records[card.name + '|' + n], last, syncCard));
+    for (var n = 1; n <= count; n++) rows.appendChild(setRow(card, setup, n, records[card.name + '|' + n], last, syncCard, deleteSet));
     node.appendChild(rows);
     var add = make('button', 'tx-add', '＋ 加一組');
     add.type = 'button';
     add.addEventListener('click', function () {
-      var added = setRow(card, setup, rows.children.length + 1, null, last, syncCard);
+      var added = setRow(card, setup, rows.children.length + 1, null, last, syncCard, deleteSet);
       rows.appendChild(added);
       bumpNumber(added.querySelector('.tx-no'));
+      saveSetCount();
       syncCard(false);
       closeDone();
     });
     node.appendChild(add);
+    function saveSetCount() {
+      var e = readEdits();
+      e.setCounts[card.key] = rows.children.length;
+      saveEdits(e);
+    }
+    // 刪掉一組：已經存進試算表的，一起從試算表刪（排進離線佇列，沒網路也會補送）；
+    // 後面的組往前補號，存過的也把新組號寫回去，畫面和試算表才對得起來。
+    function deleteSet(api) {
+      if (rows.children.length <= 1) {
+        api.disarm();
+        toast('至少留一組；不想做這個動作可以按「跳過」');
+        return;
+      }
+      var idx = Array.prototype.indexOf.call(rows.children, api.row);
+      if (idx < 0) return;
+      var rec = api.getCurrent();
+      var removedNo = api.getNo();
+      if (rec) enqueue({ op: 'delete', id: rec.id, date: state.data.date, exercise: rec.exercise, set: removedNo });
+      rows.removeChild(api.row);
+      for (var i = idx; i < rows.children.length; i++) {
+        var child = rows.children[i]._api;
+        if (!child || child.getNo() === i + 1) continue;
+        var shifted = child.getCurrent();
+        child.setNo(i + 1);
+        if (shifted) {
+          var op = Object.assign({}, shifted, { op: 'log', set: i + 1 });
+          child.setCurrent(op);
+          enqueue(op);
+        }
+      }
+      saveSetCount();
+      syncCard(false);
+      toast(rec ? '已刪除第 ' + removedNo + ' 組，試算表也一起刪了' : '已刪除第 ' + removedNo + ' 組');
+      if (dayComplete()) showDone();
+      else closeDone();
+    }
     function paintUnits() {
       node.querySelectorAll('.tx-set:not(.is-done) .tx-weight .tx-unit').forEach(function (x) { x.textContent = loadText(setup.unit, setup.perSide); });
     }
@@ -554,28 +606,46 @@
     return true;
   }
 
-  function setRow(card, setup, n, record, last, onChange) {
+  function setRow(card, setup, n, record, last, onChange, onDelete) {
     var row = make('li', 'tx-set');
+    var no = n; // 刪掉前面一組時，這一組的組號會往前移，所以不能寫死
     var pre = T.prefill(card, last, n);
     var w = numberInput('第 ' + n + ' 組重量', record ? record.weight : pre.weight, 'weight', record ? loadText(record.unit, record.perSide) : loadText(setup.unit, setup.perSide));
     w.wrap.classList.add('tx-weight');
     var r = numberInput('第 ' + n + ' 組次數', record ? record.reps : pre.reps, 'reps', '下');
     var btn = make('button', 'tx-done');
     btn.type = 'button';
-    row.appendChild(make('span', 'tx-no', String(n)));
+    var del = make('button', 'tx-del', '✕');
+    del.type = 'button';
+    var noLabel = make('span', 'tx-no', String(n));
+    row.appendChild(noLabel);
     row.appendChild(w.wrap);
     row.appendChild(r.wrap);
     row.appendChild(btn);
+    row.appendChild(del);
 
     var current = record || null;
+    var armed = false;
+    var armTimer = null;
     function paint(mode) {
       row.classList.toggle('is-done', !!current && mode !== 'edit');
       btn.classList.remove('is-busy');
       btn.textContent = mode === 'busy' ? '' : current ? (mode === 'edit' ? '更新' : '✓') : '完成';
       if (mode === 'busy') btn.classList.add('is-busy');
-      btn.setAttribute('aria-label', current && mode !== 'edit' ? '第 ' + n + ' 組已完成，點一下撤銷' : '第 ' + n + ' 組完成');
+      btn.setAttribute('aria-label', current && mode !== 'edit' ? '第 ' + no + ' 組已完成，點一下撤銷' : '第 ' + no + ' 組完成');
+    }
+    function paintDel() {
+      del.classList.toggle('is-armed', armed);
+      del.textContent = armed ? '確定' : '✕';
+      del.setAttribute('aria-label', armed ? '再點一次確定刪除第 ' + no + ' 組' : '刪除第 ' + no + ' 組');
+    }
+    function disarm() {
+      armed = false;
+      clearTimeout(armTimer);
+      paintDel();
     }
     paint();
+    paintDel();
     function changed() {
       if (current) paint(Number(w.input.value) !== Number(current.weight) || Number(r.input.value) !== Number(current.reps) ? 'edit' : '');
       if (onChange) onChange(false);
@@ -592,19 +662,33 @@
     w.input.addEventListener('blur', function () { flushBump(w); });
     r.input.addEventListener('blur', function () { flushBump(r); });
 
+    // 刪一組要點兩下：先點 ✕ 變成「確定」，3 秒內再點一次才刪，練的時候不容易誤觸。
+    del.addEventListener('click', function () {
+      if (!armed) {
+        armed = true;
+        paintDel();
+        clearTimeout(armTimer);
+        armTimer = setTimeout(disarm, 3000);
+        return;
+      }
+      disarm();
+      if (onDelete) onDelete(api);
+    });
+
     btn.addEventListener('click', function () {
       unlockAudio();
       keepAwake();
+      disarm();
       var editing = btn.textContent === '更新';
       if (current && !editing) {
-        enqueue({ op: 'delete', id: current.id, date: state.data.date, exercise: current.exercise, set: n });
+        enqueue({ op: 'delete', id: current.id, date: state.data.date, exercise: current.exercise, set: no });
         current = null;
         paint();
         if (onChange) onChange(false);
         closeDone();
         w.wrap.querySelector('.tx-unit').textContent = loadText(setup.unit, setup.perSide);
         bumpNumber(row.querySelector('.tx-no'));
-        toast('已撤銷第 ' + n + ' 組');
+        toast('已撤銷第 ' + no + ' 組');
         return;
       }
       var parsed = T.parseSetInput(w.input.value, r.input.value);
@@ -617,7 +701,7 @@
       var weight = parsed.weight;
       var op = {
         op: 'log', id: current ? current.id : newId(), at: new Date().toISOString(),
-        date: state.data.date, day: card.day || ($('today-day').textContent || ''), exercise: card.name, set: n,
+        date: state.data.date, day: card.day || ($('today-day').textContent || ''), exercise: card.name, set: no,
         weight: weight,
         unit: current && editing ? current.unit : setup.unit,
         perSide: current && editing ? current.perSide : setup.perSide, reps: reps,
@@ -631,9 +715,26 @@
         paint();
         if (!editing) popSet(row, btn);
       });
-      if (!editing) startRest(card.rest, card.name + ' 第 ' + n + ' 組完成');
+      if (!editing) startRest(card.rest, card.name + ' 第 ' + no + ' 組完成');
       if (!editing && dayComplete()) showDone();
     });
+
+    var api = {
+      row: row,
+      getNo: function () { return no; },
+      getCurrent: function () { return current; },
+      setCurrent: function (op) { current = op; changed(); },
+      disarm: disarm,
+      setNo: function (next) {
+        no = next;
+        noLabel.textContent = String(next);
+        w.input.setAttribute('aria-label', '第 ' + next + ' 組重量');
+        r.input.setAttribute('aria-label', '第 ' + next + ' 組次數');
+        disarm();
+        changed();
+      }
+    };
+    row._api = api;
     return row;
   }
 

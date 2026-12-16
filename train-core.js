@@ -31,6 +31,38 @@
     return m ? Number(m[0]) : null;
   }
 
+  // 同一台機器的舊寫法、簡稱 → 現在菜單在用的名字。選單、肌群圖、紀錄分組都先過這裡，
+  // 同一台機器就不會出現兩個名字；舊紀錄用舊名字存的，也會併到現在的名字底下。
+  // 注意：下拉四種握把、划船三台、反向飛鳥兩台、上胸推兩台（掛槓片／插銷式）、
+  // 站立式側平舉機與器械側平舉、Cable 二頭彎舉與器械二頭彎舉，都是不同機器，不要合併。
+  var NAME_ALIASES = {
+    '坐姿器械胸推': '坐姿器械胸推（掛槓片）',
+    '滑輪下拉': '滑輪下拉（橫握把）',
+    '側平舉': '器械側平舉',
+    'cable 三頭下壓': 'Cable 三頭下壓',
+    'cable 二頭彎舉': 'Cable 二頭彎舉（繩索）',
+    '坐姿划船機': '坐姿划船機（插銷）',
+    '器械上斜胸推': '插銷式上斜胸推'
+  };
+  // 現在在用的名字本身也登記，大小寫、空格、半形括號的寫法都會對回來。
+  var KNOWN_NAMES = [
+    '腿推機', '坐姿器械胸推（掛槓片）', '滑輪下拉（橫握把）', '器械側平舉', '站立式側平舉機（插銷）',
+    'Cable 三頭下壓', '器械捲腹', '坐姿腿彎舉', '划船（公斤機）', '坐姿划船機（插銷）',
+    'Newtech M-Torture 2-way row（掛槓片）', '插銷式上斜胸推', '器械坐姿上胸推（掛槓片）',
+    '反向飛鳥（第二台）', '蝴蝶機反向飛鳥', 'Cable 二頭彎舉（繩索）', '器械二頭彎舉', '髖外展機',
+    '器械斜躺肩推（插銷）', '腿伸屈機', '器械把手下拉（插銷）', '下拉（雙單握把）', '寬握 Cable 下拉'
+  ];
+  function nameKey(value) {
+    return String(value || '').trim().toLowerCase().replace(/\s+/g, '').replace(/\(/g, '（').replace(/\)/g, '）');
+  }
+  var ALIAS_BY_KEY = {};
+  Object.keys(NAME_ALIASES).forEach(function (k) { ALIAS_BY_KEY[nameKey(k)] = NAME_ALIASES[k]; });
+  KNOWN_NAMES.forEach(function (n) { ALIAS_BY_KEY[nameKey(n)] = n; });
+  function canonicalName(name) {
+    var text = String(name || '').trim();
+    return ALIAS_BY_KEY[nameKey(text)] || text;
+  }
+
   // 佇列一筆 id 只留最新一次的操作（記錄後又改、又撤銷，只送最後狀態）。
   function queueAdd(queue, op) {
     return queue.filter(function (q) { return q.id !== op.id; }).concat([op]);
@@ -46,10 +78,11 @@
   // 從 log.js 的 TRAINING_LOG 找某台機器在 beforeDate 之前最近一次的每一組。
   function lastFromLog(log, name, beforeDate) {
     var best = null;
+    var target = canonicalName(name);
     (Array.isArray(log) ? log : []).forEach(function (session) {
       if (!session || !(session.date < beforeDate)) return;
       (session.exercises || []).forEach(function (ex) {
-        if (ex.machine !== name || (best && best.date > session.date)) return;
+        if (canonicalName(ex.machine) !== target || (best && best.date > session.date)) return;
         var sets = [];
         (ex.sets || []).forEach(function (set) {
           if (set.warmup) return;
@@ -66,7 +99,8 @@
 
   // 試算表「紀錄」裡某個動作在 beforeDate 之前最近一次的每一組。
   function lastFromRecords(records, name, beforeDate) {
-    var past = (records || []).filter(function (r) { return r.exercise === name && r.date < beforeDate; });
+    var target = canonicalName(name);
+    var past = (records || []).filter(function (r) { return canonicalName(r.exercise) === target && r.date < beforeDate; });
     if (!past.length) return null;
     var date = past.reduce(function (a, r) { return r.date > a ? r.date : a; }, '');
     return {
@@ -90,22 +124,25 @@
     var rename = edits.rename || {}, unit = edits.unit || {}, side = edits.perSide || {};
     var cards = (items || []).map(function (it, i) {
       var key = 'm' + i;
+      var planned = canonicalName(it.exercise);
+      var renamed = rename[key] ? canonicalName(rename[key]) : '';
       // 臨時換了機器：菜單的建議重量、單位、每邊是給原本那台的，改用新機器上次的
-      if (rename[key] && rename[key] !== it.exercise) it = Object.assign({}, it, { weight: null, unit: '', perSide: null });
+      if (renamed && renamed !== planned) it = Object.assign({}, it, { weight: null, unit: '', perSide: null });
       return {
-        key: key, planned: it.exercise, name: rename[key] || it.exercise, sets: it.sets, reps: it.reps, rest: it.rest,
+        key: key, planned: planned, name: renamed || planned, sets: it.sets, reps: it.reps, rest: it.rest,
         weight: it.weight, unit: it.unit || '', perSide: it.perSide, note: it.note, extra: it.extra || [], day: it.day
       };
     });
     (edits.added || []).forEach(function (a) {
-      cards.push({ key: a.key, planned: '', name: rename[a.key] || a.name, sets: DEFAULTS.sets, reps: '', rest: DEFAULTS.rest, weight: null,
+      cards.push({ key: a.key, planned: '', name: canonicalName(rename[a.key] || a.name), sets: DEFAULTS.sets, reps: '', rest: DEFAULTS.rest, weight: null,
         unit: '', perSide: null, note: '', extra: [], day: a.day || '', added: true });
     });
     var names = cards.map(function (c) { return c.name; });
     (logged || []).forEach(function (r) {
-      if (names.indexOf(r.exercise) >= 0) return;
-      names.push(r.exercise);
-      cards.push({ key: 'o:' + r.exercise, planned: '', name: r.exercise, sets: 1, reps: '', rest: DEFAULTS.rest, weight: null,
+      var loggedName = canonicalName(r.exercise);
+      if (names.indexOf(loggedName) >= 0) return;
+      names.push(loggedName);
+      cards.push({ key: 'o:' + loggedName, planned: '', name: loggedName, sets: 1, reps: '', rest: DEFAULTS.rest, weight: null,
         unit: r.unit, perSide: r.perSide, note: '', extra: [], day: r.day, added: true });
     });
     cards.forEach(function (c) {
@@ -166,15 +203,19 @@
   }
 
   // 伺服器上的紀錄加上還沒送出的佇列，得到每一組目前的狀態。
-  // key 是「動作|第幾組」：log 蓋掉同組舊的，delete 只有 id 對得上才拿掉，不同日期的佇列不影響。
+  // key 是「動作|第幾組」，動作先過 canonicalName：舊名字寫的紀錄會併到現在的名字底下。
+  // 同一組換了組號（刪掉前面一組、後面的往前移）或被刪掉時，先拿掉舊位置。
   function setRecords(logged, queue, date) {
     var map = {};
-    (logged || []).forEach(function (r) { map[r.exercise + '|' + r.set] = r; });
+    function put(r) {
+      var copy = Object.assign({}, r, { exercise: canonicalName(r.exercise) });
+      map[copy.exercise + '|' + copy.set] = copy;
+    }
+    (logged || []).forEach(put);
     (queue || []).forEach(function (op) {
       if (op.date !== date) return;
-      var key = op.exercise + '|' + op.set;
-      if (op.op === 'log') map[key] = op;
-      else if (op.op === 'delete' && map[key] && map[key].id === op.id) delete map[key];
+      Object.keys(map).forEach(function (k) { if (map[k].id === op.id) delete map[k]; });
+      if (op.op === 'log') put(op);
     });
     return map;
   }
@@ -303,9 +344,10 @@
         if (s.day === 'other') s.label = r.day || '訓練';
         order.push(s);
       }
-      var ex = s._ex[r.exercise];
+      var machineName = canonicalName(r.exercise);
+      var ex = s._ex[machineName];
       if (!ex) {
-        ex = s._ex[r.exercise] = { machine: r.exercise, sets: [] };
+        ex = s._ex[machineName] = { machine: machineName, sets: [] };
         s.exercises.push(ex);
       }
       var tail = ex.sets[ex.sets.length - 1];
@@ -325,6 +367,7 @@
   var api = {
     DEFAULTS: DEFAULTS, INPUT_LIMITS: INPUT_LIMITS,
     remainingMs: remainingMs, shiftEnd: shiftEnd, clockText: clockText, firstNumber: firstNumber,
+    canonicalName: canonicalName,
     queueAdd: queueAdd, queueDrop: queueDrop, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,
     loadSetup: loadSetup, buildCards: buildCards, prefill: prefill,
     formatLast: formatLast, dayCode: dayCode, recordsToSessions: recordsToSessions,
