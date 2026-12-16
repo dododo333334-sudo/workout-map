@@ -43,8 +43,10 @@ assert.ok(res.done[0].error);
 assert.strictEqual(res.done[1].found, true);
 assert.strictEqual(g.get({ action: 'records' }).records.length, 1);
 
-// 上次成績：下一次同動作會帶出這天的每一組
+// 上次成績：下一次同動作會帶出這天的每一組。
+// 直接改試算表不會清快取，測試要看新列時先忘掉快取（等同 TTL 過了）。
 g.sheets['菜單'].data.push(['2026-12-15', 'Day B', 1, '划船（公斤機）', 3, '8', '', 'kg', '', 120, '']);
+g.forgetCache();
 res = g.get({ date: '2026-12-15' });
 assert.deepStrictEqual(res.last['划船（公斤機）'], { date: '2026-12-08', sets: [{ set: 1, weight: 35, unit: 'kg', perSide: false, reps: 10 }] });
 assert.strictEqual(res.items[0].weight, null, '建議重量空白');
@@ -65,12 +67,14 @@ assert.deepStrictEqual([p1.weight, p1.unit, p1.perSide], [45, 'lb', true]);
 assert.strictEqual(g.get({ date: '2026-12-14' }).items[3].unit, 'lb');
 // 目標次數 10-12 是文字；被試算表轉成日期也還原
 g.sheets['菜單'].data.push(['2026-12-17', 'Day B', 1, '髖外展機', 2, new Date(2026, 9, 12), '', '', '', '', '']);
+g.forgetCache();
 assert.strictEqual(g.get({ date: '2026-12-17' }).items[0].reps, '10-12');
 assert.strictEqual(g.get({ date: '2026-12-17' }).items[0].unit, '', '單位空白交給網頁用上次的');
 assert.strictEqual(g.get({ date: '2026-12-17' }).items[0].perSide, null);
 
 // 試算表把日期轉成 Date 也讀得懂
 g.sheets['菜單'].data.push([new Date('2026-12-16T00:00:00+08:00'), 'Day A', 1, '腿推機', 3, '10', 270, 'lb', '', '', '']);
+g.forgetCache();
 res = g.get({ date: '2026-12-16' });
 assert.strictEqual(res.items.length, 1);
 assert.strictEqual(res.items[0].rest, T.DEFAULTS.rest, '休息秒數空白用預設值（跟 train-core.js 的 DEFAULTS.rest 一致）');
@@ -84,6 +88,7 @@ menu.data = [
   ['腿推機', '8', '2026-12-20', 3, '', 120, '1', 'x'],
   ['側平舉', '', '2026-12-20', '', '', '', '', '']
 ];
+g2.forgetCache();
 res = g2.get({ date: '2026-12-20' });
 assert.strictEqual(res.result, 'success', res.error);
 assert.deepStrictEqual(res.items.map(i => i.exercise + i.sets + '/' + i.rest + '/' + i.unit), ['腿推機3/120/', '側平舉3/90/']);
@@ -93,6 +98,7 @@ assert.deepStrictEqual(res.items[0].extra, [{ name: 'RPE', value: '8' }, { name:
 assert.deepStrictEqual(res.items[1].extra, []);
 assert.strictEqual(res.items[1].weight, null);
 menu.data[0][0] = '項目';
+g2.forgetCache();
 assert.strictEqual(g2.get({ date: '2026-12-20' }).result, 'error', '缺「動作」欄要回清楚的錯誤');
 
 // 紀錄超過工作表列數時自動加列
@@ -140,5 +146,105 @@ const recs5 = g5.get({ action: 'records' }).records;
 assert.strictEqual(recs5.filter(r => r.id === 'legacy-1')[0].order, null);
 assert.strictEqual(recs5.filter(r => r.id === 'n1')[0].order, 2);
 assert.strictEqual(recs5.filter(r => r.id === 'n1')[0].weight, 40);
+
+// 一次讀一段日期。每一天跟單日 menu 同形，沒有菜單的日子也在，方便前端先放進快取。
+const range = g.get({ action: 'menuRange', from: '2026-12-08', to: '2026-12-14', today: '2026-12-14' });
+assert.strictEqual(range.result, 'success', range.error);
+assert.strictEqual(range.from, '2026-12-08');
+assert.strictEqual(range.to, '2026-12-14');
+assert.strictEqual(Object.keys(range.menus).length, 7);
+assert.strictEqual(range.menus['2026-12-08'].result, 'success');
+assert.strictEqual(range.menus['2026-12-08'].date, '2026-12-08');
+assert.ok(range.menus['2026-12-08'].items.length > 0);
+assert.deepStrictEqual(range.menus['2026-12-08'].items, g.get({ date: '2026-12-08' }).items);
+assert.strictEqual(range.menus['2026-12-09'].items.length, 0);
+assert.ok(range.menus['2026-12-14'].dates.length >= 2);
+assert.strictEqual(g.get({ action: 'menuRange', from: '2026-12-01', to: '2026-12-14' }).result, 'success');
+assert.strictEqual(g.get({ action: 'menuRange', from: '2026-12-01', to: '2026-12-15' }).result, 'error');
+assert.ok(g.get({ action: 'menuRange', from: '2026-12-01', to: '2026-12-15' }).error.includes('14'));
+assert.strictEqual(g.get({ action: 'menuRange', from: '2026-12-14', to: '2026-12-08' }).result, 'error');
+assert.strictEqual(g.get({ action: 'menuRange', from: 'nope', to: '2026-12-14' }).result, 'error');
+assert.strictEqual(g.get({ action: 'menuRange', from: '2026-02-31', to: '2026-03-01' }).result, 'error');
+// 舊的 menu / records 回應形狀不被 menuRange 改變
+const one = g.get({ date: '2026-12-14', today: '2026-12-14' });
+assert.deepStrictEqual(Object.keys(one).sort(), ['date', 'dates', 'items', 'last', 'logged', 'result', 'today']);
+
+// 快取：第二次讀同一份資料不再讀儲存格；直接改表要等 TTL；記組和撤銷會立刻看到。
+const gc = loadGas();
+gc.post({ op: 'log', id: 'warm', date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 1, weight: 35, unit: 'kg', reps: 8 });
+const warm = gc.get({ date: '2026-12-08' });
+assert.strictEqual(warm.logged.length, 1);
+const menuReads = gc.sheets['菜單'].reads;
+const logReads = gc.sheets['紀錄'].reads;
+const again = gc.get({ date: '2026-12-08' });
+assert.strictEqual(again.logged[0].reps, 8);
+assert.strictEqual(gc.sheets['菜單'].reads, menuReads, '菜單快取命中不再讀表');
+assert.strictEqual(gc.sheets['紀錄'].reads, logReads, '紀錄快取命中不再讀表');
+gc.sheets['菜單'].data.push(['2026-12-18', 'Day C', 1, '腿推機', 3, '8', 100, 'lb', '否', 90, '新的']);
+assert.strictEqual(gc.get({ date: '2026-12-18' }).items.length, 0, '直接改菜單要等快取過期');
+gc.sheets['紀錄'].data.push(['2026-12-08', 'Day B', '腿推機', 2, 200, 'lb', '否', 10, '', '', 'hand', '']);
+assert.strictEqual(gc.get({ action: 'records' }).records.some(r => r.id === 'hand'), false, '直接改紀錄要等快取過期');
+gc.post({ op: 'log', id: 'warm', date: '2026-12-08', day: 'Day B', exercise: '划船（公斤機）', set: 1, weight: 40, unit: 'kg', reps: 7 });
+const afterLog = gc.get({ date: '2026-12-08' });
+assert.strictEqual(afterLog.logged.filter(r => r.id === 'warm')[0].reps, 7, '記一組後快取失效，看得到新次數');
+assert.ok(gc.sheets['紀錄'].reads > logReads);
+// 記組只清紀錄快取，菜單仍是上一份，所以直接加的菜單列還要再等 TTL。
+assert.strictEqual(gc.get({ date: '2026-12-18' }).items.length, 0);
+gc.post({ op: 'delete', id: 'warm' });
+assert.strictEqual(gc.get({ date: '2026-12-08' }).logged.some(r => r.id === 'warm'), false, '撤銷後快取失效，這一組消失');
+gc.forgetCache();
+assert.strictEqual(gc.get({ date: '2026-12-18' }).items.length, 1, 'TTL 過了才看得到直接改的菜單');
+assert.ok(gc.get({ action: 'records' }).records.some(r => r.id === 'hand'), 'TTL 過了才看得到直接改的紀錄');
+
+// 切塊：備註長過一塊時仍能從快取還原；長到放不進去就略過，不要把讀取弄失敗。
+const chunky = loadGas();
+const longNote = '備'.repeat(40000);
+chunky.post({ op: 'log', id: 'big', date: '2026-12-08', exercise: '腿推機', set: 1, weight: 1, unit: 'lb', reps: 1, note: longNote });
+const bigOnce = chunky.get({ date: '2026-12-08' });
+assert.strictEqual(bigOnce.logged[0].note, longNote);
+const bigReads = chunky.sheets['紀錄'].reads;
+assert.strictEqual(chunky.get({ date: '2026-12-08' }).logged[0].note, longNote);
+assert.strictEqual(chunky.sheets['紀錄'].reads, bigReads, '切塊後的紀錄快取命中');
+const huge = loadGas();
+huge.post({ op: 'log', id: 'huge', date: '2026-12-08', exercise: '腿推機', set: 1, weight: 1, unit: 'lb', reps: 1, note: '太'.repeat(250000) });
+assert.strictEqual(huge.get({ date: '2026-12-08' }).result, 'success');
+assert.strictEqual(huge.get({ date: '2026-12-08' }).logged[0].note.length, 250000);
+const hugeReads = huge.sheets['紀錄'].reads;
+huge.get({ date: '2026-12-08' });
+assert.ok(huge.sheets['紀錄'].reads > hugeReads, '超過快取上限就不要存，下次仍讀表');
+
+// 讀表途中有人寫入：這份舊資料不能寫回新的世代。
+const race = loadGas();
+race.post({ op: 'log', id: 'c1', date: '2026-12-08', exercise: '腿推機', set: 1, weight: 100, unit: 'lb', reps: 8 });
+race.forgetCache();
+let bumped = false;
+const raceLog = race.sheets['紀錄'];
+const origRange = raceLog.getRange.bind(raceLog);
+raceLog.getRange = (row, col, nrows, ncols) => {
+  const range = origRange(row, col, nrows, ncols);
+  if (row === 1) return range;
+  const origGet = range.getValues.bind(range);
+  range.getValues = () => {
+    const values = origGet();
+    if (!bumped) {
+      bumped = true;
+      race.bumpGen('log');
+    }
+    return values;
+  };
+  return range;
+};
+assert.strictEqual(race.get({ date: '2026-12-08' }).logged[0].id, 'c1');
+assert.ok(bumped);
+const raceReads = raceLog.reads;
+race.get({ date: '2026-12-08' });
+assert.ok(raceLog.reads > raceReads, '世代已換，不能把讀到一半的舊資料存進快取');
+
+// menuRange 也吃同一份快取，而且剛記的組要在範圍裡看得到。
+const ranged = loadGas();
+ranged.post({ op: 'log', id: 'm1', date: '2026-12-14', day: 'Day A', exercise: '腿推機', set: 1, weight: 270, unit: 'lb', reps: 8 });
+const rangedRes = ranged.get({ action: 'menuRange', from: '2026-12-12', to: '2026-12-16', today: '2026-12-16' });
+assert.strictEqual(rangedRes.menus['2026-12-14'].logged.filter(r => r.id === 'm1')[0].reps, 8);
+assert.strictEqual(rangedRes.menus['2026-12-14'].items[0].exercise, '腿推機');
 
 console.log('gas ok');

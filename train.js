@@ -11,7 +11,7 @@
   var T = window.WMTrain;
   var WEEK = '日一二三四五六';
 
-  var state = { data: null, date: null, loading: false, error: '', active: false };
+  var state = { data: null, date: null, dates: [], loading: false, error: '', active: false };
   var restTimer = null;
   var wakeLock = null;
   var audio = null;
@@ -32,6 +32,14 @@
   var revealAnim = null;
   var revealedDate = null;
   var revealStarted = 0;
+  // 本地寫入的代數。預抓或背景刷新開始得比它早，就不能用那次回應蓋掉剛存的紀錄。
+  var writeRev = 0;
+  var netSeq = 0;
+  var loadSeq = 0;
+  var prefetched = false;
+  var prefetching = false;
+  var inflightOps = [];
+  var tombstones = {};
 
   function $(id) { return document.getElementById(id); }
   function make(tag, className, text) {
@@ -96,10 +104,17 @@
   }
   // 先把這組記進手機裡的當天紀錄，切頁或重畫時才不會不見。
   function applyLocal(op) {
+    writeRev += 1;
+    if (op && op.id != null) {
+      var id = String(op.id);
+      if (op.op === 'delete') tombstones[id] = { id: id, date: op.date, rev: writeRev };
+      else if (op.op === 'log') delete tombstones[id];
+    }
     var data = state.data;
     if (!data || data.date !== op.date) return;
     data.logged = (data.logged || []).filter(function (r) { return r.id !== op.id; });
     if (op.op === 'log') data.logged.push(op);
+    data.localRev = writeRev;
     var cache = readJson(KEY_CACHE, {});
     cache[data.date] = data;
     writeJson(KEY_CACHE, cache);
@@ -108,11 +123,15 @@
     var pending = queue();
     if (flushing || !pending.length) { paintSync(); return Promise.resolve(); }
     flushing = true;
+    inflightOps = pending.slice();
     paintSync();
     var sent = false;
     return postOps(pending).then(function () {
       sent = true;
       writeJson(KEY_QUEUE, T.queueDrop(queue(), pending));
+      inflightOps = inflightOps.filter(function (op) {
+        return !pending.some(function (s) { return s.id === op.id && s.v === op.v; });
+      });
       loadRecords();
     }, function () {}).then(function () {
       flushing = false;
@@ -130,27 +149,147 @@
   }
 
   /* ---------- 資料 ---------- */
+  function storedWriteRev() {
+    var cache = readJson(KEY_CACHE, {});
+    var max = 0;
+    Object.keys(cache).forEach(function (k) {
+      var rev = cache[k] && cache[k].localRev || 0;
+      if (rev > max) max = rev;
+    });
+    return max;
+  }
+  function fetchGuard() {
+    var byDate = {};
+    function add(op) {
+      if (!op || !op.date || op.id == null) return;
+      var list = byDate[op.date] || (byDate[op.date] = []);
+      for (var i = 0; i < list.length; i++) if (list[i].id === op.id) { list[i] = op; return; }
+      list.push(op);
+    }
+    queue().forEach(add);
+    inflightOps.forEach(add);
+    netSeq += 1;
+    return { rev: writeRev, seq: netSeq, byDate: byDate };
+  }
+  function tombstoneList(date) {
+    return Object.keys(tombstones).map(function (id) { return tombstones[id]; }).filter(function (t) {
+      return t && t.date === date;
+    });
+  }
+  function confirmTombstones(date, serverLogged, trust, guardRev) {
+    if (!trust) return;
+    var ids = {};
+    (serverLogged || []).forEach(function (r) { if (r && r.id != null) ids[String(r.id)] = true; });
+    Object.keys(tombstones).forEach(function (id) {
+      var t = tombstones[id];
+      if (!t || t.date !== date) return;
+      if (guardRev >= t.rev && !ids[id]) delete tombstones[id];
+    });
+  }
+  // 預抓和背景刷新都走這裡。比這次請求更新的回應、或請求途中剛存的組，都不會被蓋掉。
+  function acceptFetched(data, guard) {
+    if (!data || data.result !== 'success' || !data.date) return null;
+    var cache = readJson(KEY_CACHE, {});
+    var local = cache[data.date];
+    var pending = queue().filter(function (op) { return op.date === data.date; });
+    if (local && local.date === data.date && (local.acceptedSeq || 0) > (guard.seq || 0)) {
+      local.logged = T.mergeMenuLogged(local.logged, local.logged, pending, {
+        trustServer: false,
+        tombstones: tombstoneList(data.date)
+      });
+      cache[data.date] = local;
+      if (guard.rememberDefault) cache['default'] = local;
+      writeJson(KEY_CACHE, cache);
+      return local;
+    }
+    var rev = local && local.localRev || 0;
+    var trust = !(rev > (guard.rev || 0));
+    confirmTombstones(data.date, data.logged, trust, guard.rev || 0);
+    var merged = Object.assign({}, data, {
+      logged: T.mergeMenuLogged(data.logged, local && local.logged, pending, {
+        trustServer: trust,
+        inflight: (guard.byDate && guard.byDate[data.date]) || [],
+        tombstones: tombstoneList(data.date)
+      }),
+      localRev: rev,
+      acceptedSeq: trust ? (guard.seq || 0) : (local && local.acceptedSeq || 0)
+    });
+    cache[data.date] = merged;
+    if (guard.rememberDefault) cache['default'] = merged;
+    writeJson(KEY_CACHE, cache);
+    return merged;
+  }
   function load(date) {
+    var seq = ++loadSeq;
+    var requested = date || '';
     state.loading = true;
     state.error = '';
-    if (date) state.date = date;
+    if (requested) state.date = requested;
     var cache = readJson(KEY_CACHE, {});
-    var cached = cache[state.date || 'default'];
-    if (cached) { state.data = cached; }
+    var cached = requested ? cache[requested] : cache['default'];
+    if (cached && cached.date && (!requested || cached.date === requested)) {
+      state.data = cached;
+      if (!state.date) state.date = cached.date;
+      if (cached.dates) state.dates = cached.dates;
+    } else if (requested) {
+      state.data = null;
+    }
     render();
+    var guard = fetchGuard();
+    guard.rememberDefault = !requested;
     var params = { action: 'menu', today: todayIso() };
-    if (state.date) params.date = state.date;
+    // 第一次開啟不帶日期，讓伺服器決定今天；使用者點的日期才帶 date。
+    if (requested) params.date = requested;
     return getJson(params).then(function (data) {
-      state.data = data;
-      state.date = data.date;
-      cache[data.date] = data;
-      if (!date) cache['default'] = data;
-      writeJson(KEY_CACHE, cache);
+      var merged = acceptFetched(data, guard);
+      if (seq !== loadSeq || !merged) return;
+      state.data = merged;
+      state.date = merged.date;
+      if (merged.dates) state.dates = merged.dates;
+      state.error = '';
     }, function (err) {
+      if (seq !== loadSeq) return;
       state.error = err.message;
     }).then(function () {
+      if (seq !== loadSeq) return;
       state.loading = false;
       render();
+      if (!state.error && !prefetched) {
+        prefetched = true;
+        schedulePrefetch();
+      }
+    });
+  }
+  function schedulePrefetch() {
+    var run = function () { prefetchAround(todayIso()); };
+    var ric = window.requestIdleCallback;
+    if (typeof ric === 'function') {
+      try { ric(function () { run(); }, { timeout: 1500 }); return; } catch (err) {}
+    }
+    setTimeout(run, 500);
+  }
+  function prefetchAround(today) {
+    if (prefetching || !T.prefetchWindow) return;
+    var span = T.prefetchWindow(today, 2);
+    if (!span || !span.dates || !span.dates.length || span.dates.length > 14) return;
+    prefetching = true;
+    var guard = fetchGuard();
+    getJson({ action: 'menuRange', from: span.from, to: span.to, today: today }).then(function (data) {
+      if (T.menuRangeUnsupported(data)) return prefetchDates(span.dates, guard);
+      var menus = data.menus || {};
+      Object.keys(menus).forEach(function (d) {
+        var entry = menus[d];
+        if (entry && entry.date) acceptFetched(entry, guard);
+      });
+    }, function (err) {
+      if (T.menuRangeUnsupported(null, err && err.message)) return prefetchDates(span.dates, guard);
+    }).then(function () { prefetching = false; }, function () { prefetching = false; });
+  }
+  function prefetchDates(dates, guard) {
+    return T.mapPool(dates, 2, function (d) {
+      return getJson({ action: 'menu', date: d, today: todayIso() }).then(function (data) {
+        acceptFetched(data, guard);
+      }, function () {});
     });
   }
 
@@ -337,10 +476,11 @@
     $('today-error-text').textContent = state.error ? '讀不到最新菜單：' + state.error + (data ? '。先顯示上次存在手機的菜單。' : '。') : '';
     paintDates();
     paintSync();
+    paintLoading();
     list.textContent = '';
     $('today-add-ex').hidden = !data;
     if (!data) {
-      list.appendChild(make('li', 'today-empty', state.loading ? '讀取菜單中…' : '還沒有菜單。'));
+      if (!state.loading) list.appendChild(make('li', 'today-empty', '還沒有菜單。'));
       return;
     }
     var records = setRecords();
@@ -378,12 +518,52 @@
     }
   }
 
+  function knownDates() {
+    return (state.data && state.data.dates && state.data.dates.length) ? state.data.dates : (state.dates || []);
+  }
+  function paintLoading() {
+    var panel = $('panel-today');
+    if (panel) panel.setAttribute('aria-busy', state.loading ? 'true' : 'false');
+    var block = $('today-loading');
+    var chip = $('today-refresh');
+    var showBlock = !!(state.loading && !state.data);
+    var showChip = !!(state.loading && state.data);
+    if (block) {
+      if (!showBlock) clearLoadingMotion(block);
+      block.hidden = !showBlock;
+      if (showBlock) fadeLoading(block);
+    }
+    if (chip) {
+      if (!showChip) clearLoadingMotion(chip);
+      chip.hidden = !showChip;
+      if (showChip) fadeLoading(chip);
+    }
+  }
+  function clearLoadingMotion(node) {
+    node.removeAttribute('data-faded');
+    node.classList.remove('is-fade');
+    node.style.opacity = '';
+  }
+  function fadeLoading(node) {
+    if (!node || node.getAttribute('data-faded') === '1') return;
+    node.setAttribute('data-faded', '1');
+    if (!(motionOn() && animeApi())) {
+      node.classList.add('is-fade');
+      return;
+    }
+    node.style.opacity = '0';
+    if (!playAnim(node, { opacity: [0, 1], duration: 280, ease: 'linear' })) {
+      node.style.opacity = '';
+      node.classList.add('is-fade');
+    }
+  }
   function paintDates() {
     var data = state.data;
-    var dates = (data && data.dates) || [];
-    var idx = data ? dates.map(function (d) { return d.date; }).indexOf(data.date) : -1;
+    var dates = knownDates();
+    var current = (data && data.date) || state.date;
+    var idx = current ? dates.map(function (d) { return d.date; }).indexOf(current) : -1;
     var cur = idx >= 0 ? dates[idx] : null;
-    $('today-date').textContent = data ? shortDate(data.date) + (data.date === todayIso() ? ' 今天' : '') : '—';
+    $('today-date').textContent = current ? shortDate(current) + (current === todayIso() ? ' 今天' : '') : '—';
     $('today-day').textContent = cur ? cur.day : '';
     $('today-prev').disabled = idx <= 0;
     $('today-next').disabled = idx < 0 || idx >= dates.length - 1;
@@ -392,7 +572,7 @@
     dates.forEach(function (d) {
       var opt = make('option', null, shortDate(d.date) + ' ' + d.day);
       opt.value = d.date;
-      if (data && d.date === data.date) opt.selected = true;
+      if (current && d.date === current) opt.selected = true;
       pick.appendChild(opt);
     });
   }
@@ -1353,6 +1533,7 @@
 
   function init() {
     if (!$('panel-today') || !T) return;
+    writeRev = storedWriteRev();
     publishRecords(readJson(KEY_RECORDS, []));
     loadRecords();
     $('today-prev').addEventListener('click', function () { step(-1); });
@@ -1391,8 +1572,9 @@
     window.WMToday = { show: show, hide: hide };
   }
   function step(dir) {
-    var dates = (state.data && state.data.dates) || [];
-    var idx = dates.map(function (d) { return d.date; }).indexOf(state.data.date) + dir;
+    var dates = knownDates();
+    var current = (state.data && state.data.date) || state.date;
+    var idx = dates.map(function (d) { return d.date; }).indexOf(current) + dir;
     if (dates[idx]) load(dates[idx].date);
   }
 

@@ -231,4 +231,50 @@ assert.strictEqual(mergedCards[0].name, '坐姿器械胸推（掛槓片）');
 assert.strictEqual(mergedCards[0].planned, '坐姿器械胸推（掛槓片）');
 assert.strictEqual(mergedCards[1].name, '滑輪下拉（橫握把）');
 
-console.log('train-core ok');
+// 2026-12-16 是週三。當週一到日是 12/14–12/20，前後各兩天就是 12/12–12/22。
+assert.deepStrictEqual(T.prefetchWindow('2026-12-16', 2), {
+  from: '2026-12-12', to: '2026-12-22',
+  dates: ['2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22']
+});
+assert.strictEqual(T.prefetchWindow('2026-12-16', 2).dates.length, 11);
+assert.deepStrictEqual([T.prefetchWindow('2026-12-14', 2).from, T.prefetchWindow('2026-12-20', 2).to], ['2026-12-12', '2026-12-22']);
+assert.strictEqual(T.prefetchWindow('2026-12-20', 0).dates.length, 7, '週日也算在同一週');
+assert.ok(T.prefetchWindow('2026-12-16', 3).dates.length <= 14);
+
+assert.strictEqual(T.menuRangeUnsupported(null, '不認得的動作：menuRange'), true);
+assert.strictEqual(T.menuRangeUnsupported({ result: 'success', date: '2026-12-16', items: [] }), true, '舊後端把不明 action 回成一份菜單');
+assert.strictEqual(T.menuRangeUnsupported({ result: 'success', menus: { '2026-12-16': {} } }), false);
+assert.strictEqual(T.menuRangeUnsupported(null, 'HTTP 500'), false);
+assert.strictEqual(T.menuRangeUnsupported(null, '試算表還沒開通或暫時連不上'), false);
+assert.strictEqual(T.menuRangeUnsupported({ result: 'error', error: '一次最多讀 14 天' }), false);
+
+const serverRows = [{ id: 'a', reps: 8 }, { id: 'b', reps: 5 }];
+const localRows = [{ id: 'a', reps: 10 }, { id: 'c', reps: 6 }];
+assert.deepStrictEqual(T.mergeMenuLogged(serverRows, localRows, [], { trustServer: true }).map(r => r.id + r.reps), ['a8', 'b5'], '沒有較新的本地寫入時用伺服器');
+assert.deepStrictEqual(T.mergeMenuLogged(serverRows, localRows, [], { trustServer: false }).map(r => r.id + r.reps), ['a10', 'b5', 'c6'], '請求途中有寫入：本地蓋過同一組，伺服器多的組留著');
+assert.deepStrictEqual(T.mergeMenuLogged(serverRows, localRows, [], {
+  trustServer: true, inflight: [{ op: 'log', id: 'c', reps: 6 }]
+}).map(r => r.id), ['a', 'b', 'c']);
+assert.deepStrictEqual(T.mergeMenuLogged(serverRows, null, [], {
+  trustServer: true, inflight: [{ op: 'delete', id: 'b' }]
+}).map(r => r.id), ['a']);
+assert.deepStrictEqual(T.mergeMenuLogged(serverRows, localRows, [{ op: 'log', id: 'a', reps: 12 }], { trustServer: false }).map(r => r.reps), [12, 5, 6]);
+assert.deepStrictEqual(T.mergeMenuLogged(serverRows, [{ id: 'a', reps: 10 }], [], {
+  trustServer: false, tombstones: [{ id: 'b' }]
+}).map(r => r.id), ['a'], '剛撤銷的組不能被舊回應補回來');
+assert.deepStrictEqual(T.mergeMenuLogged(serverRows, null, [{ op: 'log', id: 'b', reps: 9 }], {
+  trustServer: true, tombstones: [{ id: 'b' }]
+}).map(r => r.id + r.reps), ['a8', 'b9'], '同一 id 又記上去就不要被撤銷紀錄拿掉');
+
+const seen = [];
+T.mapPool([1, 2, 3, 4], 2, function (n) {
+  seen.push(n);
+  return Promise.resolve(n);
+}).then(function (out) {
+  assert.deepStrictEqual(out, [1, 2, 3, 4]);
+  assert.deepStrictEqual(seen.slice(0, 2), [1, 2], '一開始只開兩個');
+  console.log('train-core ok');
+}).catch(function (err) {
+  console.error(err);
+  process.exit(1);
+});

@@ -98,7 +98,7 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
   padding: 4px;
   border-radius: 14px;
 }
-#panel-map[hidden], #panel-today[hidden], .rest[hidden], .today-error[hidden], .picker[hidden], .today-add-ex[hidden], .done-modal[hidden], .rest-flash[hidden] { display: none; }
+#panel-map[hidden], #panel-today[hidden], .rest[hidden], .today-error[hidden], .picker[hidden], .today-add-ex[hidden], .done-modal[hidden], .rest-flash[hidden], .today-loading[hidden], .today-refresh[hidden] { display: none; }
 .view-tab {
   min-height: 48px;
   border: 0;
@@ -133,7 +133,7 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 /* ---------- 今日訓練 ---------- */
 :root { --ok: #1e7a46; --ok-bg: #e9f6ee; --spring: cubic-bezier(.34, 1.56, .64, 1); }
 #panel-today { padding-bottom: 150px; }
-.today-dates { display: grid; grid-template-columns: 56px 1fr 56px; gap: 8px; align-items: stretch; margin: 2px 0 10px; }
+.today-dates { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; gap: 8px; align-items: stretch; margin: 2px 0 10px; max-width: 100%; }
 .today-step {
   min-height: 56px; border: 0; border-radius: 14px; background: var(--card); color: var(--primary);
   font: inherit; font-size: 1.8rem; font-weight: 700; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.06);
@@ -143,10 +143,36 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 .today-step:disabled { color: #c3c7ce; cursor: default; }
 .today-current {
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  min-height: 56px; border-radius: 14px; background: var(--card); box-shadow: 0 1px 2px rgba(0,0,0,.06); line-height: 1.2;
+  min-width: 0; min-height: 56px; padding: 6px 8px; border-radius: 14px; background: var(--card);
+  box-shadow: 0 1px 2px rgba(0,0,0,.06); line-height: 1.2; overflow: hidden;
 }
+.today-date, .today-day { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .today-date { font-weight: 800; font-size: 1.1rem; }
 .today-day { font-size: .85rem; color: var(--primary); font-weight: 700; }
+.today-refresh {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; max-width: 100%;
+  margin-top: 2px; color: var(--muted); font-size: .75rem; font-weight: 700; line-height: 1;
+}
+.today-refresh .today-spin { width: 12px; height: 12px; border-width: 2px; }
+.today-loading {
+  display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 100%;
+  margin: 0 0 12px; padding: 28px 16px; border-radius: 16px; background: var(--card); color: var(--muted);
+  font-weight: 700; box-shadow: 0 1px 2px rgba(0,0,0,.05); overflow: hidden;
+}
+.today-loading.is-fade, .today-refresh.is-fade { animation: today-fade 280ms ease-out both; }
+@keyframes today-fade { from { opacity: 0; } to { opacity: 1; } }
+.today-spin {
+  width: 28px; height: 28px; border-radius: 50%; flex: none;
+  border: 3px solid var(--secondary); border-top-color: var(--primary);
+  animation: today-spin .6s linear infinite;
+}
+@keyframes today-spin { to { transform: rotate(360deg); } }
+.today-skel {
+  display: block; width: 100%; max-width: 280px; height: 12px; border-radius: 6px; background: var(--line);
+  animation: today-skel .6s ease-in-out infinite alternate;
+}
+.today-skel + .today-skel { max-width: 180px; }
+@keyframes today-skel { from { opacity: .4; } to { opacity: 1; } }
 .today-pick { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
 .today-error {
   display: flex; align-items: center; gap: 10px; justify-content: space-between; margin: 0 0 10px; padding: 10px 12px;
@@ -348,10 +374,12 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 }
 .done-ok:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) {
-  .rest, .tx-set.is-done .tx-done, .tx-set.is-pop, .rest.is-over .rest-time, .tx-card.is-just-done, .tx-card.is-enter, .is-num-bump, .done-card, .done-bit, .rest.is-alert, .rest-flash.is-on, .undo-bar { animation: none; }
+  .rest, .tx-set.is-done .tx-done, .tx-set.is-pop, .rest.is-over .rest-time, .tx-card.is-just-done, .tx-card.is-enter, .is-num-bump, .done-card, .done-bit, .rest.is-alert, .rest-flash.is-on, .undo-bar, .today-spin, .today-skel, .today-loading.is-fade, .today-refresh.is-fade { animation: none; }
   .today-toast, .tx-done, .tx-del, .rest-btn, .today-step, .done-ok, .tx-card, .tx-name, .rest-ring, .tx-skip { transition: none; }
   .done-bit { opacity: 0; }
   .tx-card.is-enter { opacity: 1; transform: none; }
+  .today-loading.is-fade, .today-refresh.is-fade { opacity: 1; }
+  .today-skel { opacity: .7; }
 }
 
 .tx-weight .tx-input { padding-right: 2px; }
