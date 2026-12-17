@@ -208,6 +208,26 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
   color: var(--muted); font-variant-numeric: tabular-nums;
 }
 .today-steps-meta:empty { display: none; }
+.today-steps-goal {
+  flex: 1 0 100%; min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 4px;
+}
+.today-steps-goal[hidden], .today-steps.is-unsynced .today-steps-goal { display: none; }
+.today-steps-pct {
+  display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0;
+  font-size: .875rem; font-weight: 700; line-height: 1.3; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.today-steps-pct-num { font-size: .95rem; font-weight: 800; color: var(--ink); letter-spacing: -.02em; }
+.today-steps.is-met .today-steps-pct-num { color: var(--ok); }
+.today-steps-track {
+  display: block; height: 4px; border-radius: 999px; background: var(--line); overflow: hidden;
+}
+.today-steps-fill {
+  display: block; height: 100%; width: 100%; background: var(--ink);
+  transform: scaleX(0); transform-origin: left center;
+}
+.today-steps.is-met .today-steps-fill { background: var(--ok); }
+.today-steps-fill.is-steps-fill { transition: transform .32s cubic-bezier(.22, 1, .36, 1); }
 .today-steps.is-unsynced .today-steps-count { font-size: 1rem; font-weight: 700; letter-spacing: 0; color: var(--muted); }
 .today-steps.is-unsynced .today-steps-unit { display: none; }
 .today-steps-live {
@@ -407,7 +427,7 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 .done-ok:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) {
   .rest, .tx-set.is-done .tx-done, .tx-set.is-pop, .rest.is-over .rest-time, .tx-card.is-just-done, .tx-card.is-enter, .is-num-bump, .is-steps-pop, .done-card, .done-bit, .rest.is-alert, .rest-flash.is-on, .undo-bar, .today-spin, .today-skel, .today-loading.is-fade, .today-refresh.is-fade { animation: none; }
-  .today-toast, .tx-done, .tx-del, .rest-btn, .today-step, .done-ok, .tx-card, .tx-name, .rest-ring, .tx-skip { transition: none; }
+  .today-toast, .tx-done, .tx-del, .rest-btn, .today-step, .done-ok, .tx-card, .tx-name, .rest-ring, .tx-skip, .today-steps-fill { transition: none; }
   .done-bit { opacity: 0; }
   .tx-card.is-enter { opacity: 1; transform: none; }
   .today-loading.is-fade, .today-refresh.is-fade { opacity: 1; }

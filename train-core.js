@@ -174,19 +174,42 @@
     return parts.map(function (p) { return p.load + p.reps.join('、'); }).join('，');
   }
 
+  // 每日走路目標。達成百分比 = Math.round(步數 / 目標 * 100)，超過目標可以超過 100。
+  var STEPS_GOAL = 7000;
+
+  function formatThousands_(n) {
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
   // 菜單回應裡的 steps：{ count, updatedAt } 或 null。舊後端沒有這個欄位時當成尚未同步。
+  // 有步數才帶百分比；尚未同步不給 0%，避免畫面上出現空的達成率。
   function stepsDisplay(steps, date) {
-    var blank = { synced: false, countText: '', meta: '', status: '尚未同步' };
+    var blank = {
+      synced: false, countText: '', meta: '', status: '尚未同步',
+      percent: null, percentText: '', goalLabel: '', goalHint: '', ratio: 0, met: false
+    };
     if (!steps || typeof steps !== 'object') return blank;
     var raw = steps.count;
     if (typeof raw === 'string') raw = raw.replace(/[\s,\uFF0C\u00A0]/g, '');
     var n = typeof raw === 'number' ? raw : Number(raw);
     if (!isFinite(n) || n < 0) return blank;
-    var countText = String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    var count = Math.round(n);
+    var countText = formatThousands_(count);
     var meta = stepsUpdatedLabel_(steps.updatedAt, date);
-    var status = countText + ' 步';
+    var percent = Math.round((count / STEPS_GOAL) * 100);
+    var percentText = percent + '%';
+    var goalText = '目標 ' + formatThousands_(STEPS_GOAL);
+    var goalHint = ' · ' + goalText;
+    var goalLabel = percentText + goalHint;
+    var ratio = count > 0 ? Math.min(1, count / STEPS_GOAL) : 0;
+    var met = percent >= 100;
+    var status = countText + ' 步，' + percentText + '，' + goalText;
     if (meta) status += '，' + meta;
-    return { synced: true, countText: countText, meta: meta, status: status };
+    return {
+      synced: true, countText: countText, meta: meta, status: status,
+      percent: percent, percentText: percentText, goalLabel: goalLabel, goalHint: goalHint,
+      ratio: ratio, met: met
+    };
   }
 
   // updatedAt 是 "yyyy-MM-dd HH:mm"（後面若多了秒也只顯示到分鐘）。同一天只留時間。
@@ -530,7 +553,7 @@
     canonicalName: canonicalName,
     queueAdd: queueAdd, queueDrop: queueDrop, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,
     loadSetup: loadSetup, buildCards: buildCards, prefill: prefill,
-    formatLast: formatLast, stepsDisplay: stepsDisplay, dayCode: dayCode, recordsToSessions: recordsToSessions,
+    formatLast: formatLast, STEPS_GOAL: STEPS_GOAL, stepsDisplay: stepsDisplay, dayCode: dayCode, recordsToSessions: recordsToSessions,
     sanitizeWeight: sanitizeWeight, sanitizeReps: sanitizeReps, parseSetInput: parseSetInput,
     setRecords: setRecords, coachLabel: coachLabel,
     assignOrder: assignOrder, sessionSummary: sessionSummary, summaryLine: summaryLine,
