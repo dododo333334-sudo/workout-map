@@ -248,6 +248,20 @@ assert.strictEqual(T.menuRangeUnsupported(null, 'HTTP 500'), false);
 assert.strictEqual(T.menuRangeUnsupported(null, '試算表還沒開通或暫時連不上'), false);
 assert.strictEqual(T.menuRangeUnsupported({ result: 'error', error: '一次最多讀 14 天' }), false);
 
+assert.deepStrictEqual(T.stepsDisplay(null, '2026-12-17'), { synced: false, countText: '', meta: '', status: '尚未同步' });
+assert.strictEqual(T.stepsDisplay(undefined, '2026-12-17').synced, false);
+assert.strictEqual(T.stepsDisplay({}, '2026-12-17').status, '尚未同步');
+assert.strictEqual(T.stepsDisplay({ count: -3 }, '2026-12-17').synced, false);
+assert.deepStrictEqual(T.stepsDisplay({ count: 8420, updatedAt: '2026-12-17 14:30' }, '2026-12-17'), {
+  synced: true, countText: '8,420', meta: '14:30 更新', status: '8,420 步，14:30 更新'
+});
+assert.strictEqual(T.stepsDisplay({ count: 0, updatedAt: '2026-12-17 00:05' }, '2026-12-17').status, '0 步，00:05 更新');
+assert.strictEqual(T.stepsDisplay({ count: '8,420', updatedAt: '2026-12-17 14:30' }, '2026-12-17').countText, '8,420');
+assert.strictEqual(T.stepsDisplay({ count: 12050, updatedAt: '2026-12-16 23:40' }, '2026-12-17').meta, '12/16 23:40 更新');
+assert.strictEqual(T.stepsDisplay({ count: 100, updatedAt: '2025-12-31 09:01' }, '2026-12-17').meta, '2025/12/31 09:01 更新');
+assert.strictEqual(T.stepsDisplay({ count: 8420, updatedAt: '2026-12-17 14:30:05' }, '2026-12-17').meta, '14:30 更新');
+assert.strictEqual(T.stepsDisplay({ count: 8420 }, '2026-12-17').status, '8,420 步');
+
 const serverRows = [{ id: 'a', reps: 8 }, { id: 'b', reps: 5 }];
 const localRows = [{ id: 'a', reps: 10 }, { id: 'c', reps: 6 }];
 assert.deepStrictEqual(T.mergeMenuLogged(serverRows, localRows, [], { trustServer: true }).map(r => r.id + r.reps), ['a8', 'b5'], '沒有較新的本地寫入時用伺服器');

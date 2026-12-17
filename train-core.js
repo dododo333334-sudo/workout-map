@@ -174,6 +174,34 @@
     return parts.map(function (p) { return p.load + p.reps.join('、'); }).join('，');
   }
 
+  // 菜單回應裡的 steps：{ count, updatedAt } 或 null。舊後端沒有這個欄位時當成尚未同步。
+  function stepsDisplay(steps, date) {
+    var blank = { synced: false, countText: '', meta: '', status: '尚未同步' };
+    if (!steps || typeof steps !== 'object') return blank;
+    var raw = steps.count;
+    if (typeof raw === 'string') raw = raw.replace(/[\s,\uFF0C\u00A0]/g, '');
+    var n = typeof raw === 'number' ? raw : Number(raw);
+    if (!isFinite(n) || n < 0) return blank;
+    var countText = String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    var meta = stepsUpdatedLabel_(steps.updatedAt, date);
+    var status = countText + ' 步';
+    if (meta) status += '，' + meta;
+    return { synced: true, countText: countText, meta: meta, status: status };
+  }
+
+  // updatedAt 是 "yyyy-MM-dd HH:mm"（後面若多了秒也只顯示到分鐘）。同一天只留時間。
+  function stepsUpdatedLabel_(updatedAt, date) {
+    var m = String(updatedAt == null ? '' : updatedAt).trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    if (!m) return '';
+    var hm = m[4] + ':' + m[5];
+    var iso = m[1] + '-' + m[2] + '-' + m[3];
+    var selected = typeof date === 'string' ? date : '';
+    if (!selected || iso === selected) return hm + ' 更新';
+    var day = Number(m[2]) + '/' + Number(m[3]);
+    if (selected.slice(0, 4) !== m[1]) day = m[1] + '/' + day;
+    return day + ' ' + hm + ' 更新';
+  }
+
   function dayCode(day) {
     var m = String(day || '').match(/^\s*Day\s*([ABC])\s*$/i);
     return m ? m[1].toUpperCase() : 'other';
@@ -502,7 +530,7 @@
     canonicalName: canonicalName,
     queueAdd: queueAdd, queueDrop: queueDrop, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,
     loadSetup: loadSetup, buildCards: buildCards, prefill: prefill,
-    formatLast: formatLast, dayCode: dayCode, recordsToSessions: recordsToSessions,
+    formatLast: formatLast, stepsDisplay: stepsDisplay, dayCode: dayCode, recordsToSessions: recordsToSessions,
     sanitizeWeight: sanitizeWeight, sanitizeReps: sanitizeReps, parseSetInput: parseSetInput,
     setRecords: setRecords, coachLabel: coachLabel,
     assignOrder: assignOrder, sessionSummary: sessionSummary, summaryLine: summaryLine,

@@ -165,9 +165,11 @@ assert.ok(g.get({ action: 'menuRange', from: '2026-12-01', to: '2026-12-15' }).e
 assert.strictEqual(g.get({ action: 'menuRange', from: '2026-12-14', to: '2026-12-08' }).result, 'error');
 assert.strictEqual(g.get({ action: 'menuRange', from: 'nope', to: '2026-12-14' }).result, 'error');
 assert.strictEqual(g.get({ action: 'menuRange', from: '2026-02-31', to: '2026-03-01' }).result, 'error');
-// 舊的 menu / records 回應形狀不被 menuRange 改變
+// 舊欄位都還在。steps 是新欄位：沒同步時為 null，menuRange 的每一天也有。
 const one = g.get({ date: '2026-12-14', today: '2026-12-14' });
-assert.deepStrictEqual(Object.keys(one).sort(), ['date', 'dates', 'items', 'last', 'logged', 'result', 'today']);
+assert.deepStrictEqual(Object.keys(one).sort(), ['date', 'dates', 'items', 'last', 'logged', 'result', 'steps', 'today']);
+assert.strictEqual(one.steps, null);
+assert.strictEqual(range.menus['2026-12-09'].steps, null);
 
 // 快取：第二次讀同一份資料不再讀儲存格；直接改表要等 TTL；記組和撤銷會立刻看到。
 const gc = loadGas();
@@ -255,5 +257,26 @@ ranged.post({ op: 'log', id: 'm1', date: '2026-12-14', day: 'Day A', exercise: '
 const rangedRes = ranged.get({ action: 'menuRange', from: '2026-12-12', to: '2026-12-16', today: '2026-12-16' });
 assert.strictEqual(rangedRes.menus['2026-12-14'].logged.filter(r => r.id === 'm1')[0].reps, 8);
 assert.strictEqual(rangedRes.menus['2026-12-14'].items[0].exercise, '腿推機');
+
+// 步數由捷徑 POST 寫入。menu / menuRange 讀同一天，別天維持 null；同一天再寫是覆寫。
+const badSteps = g.post({ action: 'steps', steps: 'nope', date: '2026-12-14' });
+assert.strictEqual(badSteps.ok, false);
+const wroteSteps = g.post({ action: 'steps', steps: '8,420', date: '2026-12-14' });
+assert.strictEqual(wroteSteps.ok, true);
+assert.strictEqual(wroteSteps.date, '2026-12-14');
+assert.strictEqual(wroteSteps.steps, 8420);
+assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(wroteSteps.updatedAt));
+const stepped = g.get({ date: '2026-12-14', today: '2026-12-14' });
+assert.strictEqual(stepped.steps.count, 8420);
+assert.strictEqual(stepped.steps.updatedAt, wroteSteps.updatedAt);
+assert.strictEqual(g.get({ date: '2026-12-08' }).steps, null);
+const steppedRange = g.get({ action: 'menuRange', from: '2026-12-08', to: '2026-12-14', today: '2026-12-14' });
+assert.strictEqual(steppedRange.menus['2026-12-14'].steps.count, 8420);
+assert.strictEqual(steppedRange.menus['2026-12-08'].steps, null);
+assert.strictEqual(g.post({ action: 'steps', steps: 9001, date: '2026-12-14' }).ok, true);
+assert.strictEqual(g.sheets['步數'].data.length, 2, '同一天覆寫，不新增一列');
+assert.strictEqual(g.get({ date: '2026-12-14' }).steps.count, 9001);
+assert.strictEqual(g.post({ action: 'steps', steps: 0, date: '2026-12-08' }).ok, true);
+assert.strictEqual(g.get({ date: '2026-12-08' }).steps.count, 0);
 
 console.log('gas ok');

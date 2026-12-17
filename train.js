@@ -32,6 +32,7 @@
   var revealAnim = null;
   var revealedDate = null;
   var revealStarted = 0;
+  var stepsBumpToken = 0;
   // 本地寫入的代數。預抓或背景刷新開始得比它早，就不能用那次回應蓋掉剛存的紀錄。
   var writeRev = 0;
   var netSeq = 0;
@@ -477,6 +478,7 @@
     paintDates();
     paintSync();
     paintLoading();
+    paintSteps();
     list.textContent = '';
     $('today-add-ex').hidden = !data;
     if (!data) {
@@ -556,6 +558,34 @@
       node.style.opacity = '';
       node.classList.add('is-fade');
     }
+  }
+  // 步數跟菜單同一份回應（含預抓快取）。沒有 steps、或後端還沒這個欄位，都顯示尚未同步。
+  function paintSteps() {
+    var node = $('today-steps');
+    if (!node || !T.stepsDisplay) return;
+    var data = state.data;
+    if (!data || !data.date) {
+      node.hidden = true;
+      node.removeAttribute('data-sig');
+      return;
+    }
+    var view = T.stepsDisplay(data.steps, data.date);
+    var sig = data.date + '|' + (view.synced ? view.countText : '-') + '|' + view.meta;
+    if (!node.hidden && node.getAttribute('data-sig') === sig) return;
+    var prev = node.getAttribute('data-sig');
+    node.hidden = false;
+    node.setAttribute('data-sig', sig);
+    node.classList.toggle('is-unsynced', !view.synced);
+    var countEl = $('today-steps-count');
+    var metaEl = $('today-steps-meta');
+    var live = $('today-steps-live');
+    if (countEl) countEl.textContent = view.synced ? view.countText : '尚未同步';
+    if (metaEl) metaEl.textContent = view.synced ? view.meta : '';
+    if (live) {
+      var day = shortDate(data.date);
+      live.textContent = view.synced ? (day + '，' + view.status) : (day + '，走路步數尚未同步');
+    }
+    if (prev && view.synced && countEl) bumpSteps(countEl);
   }
   function paintDates() {
     var data = state.data;
@@ -1023,6 +1053,31 @@
     var api = animeApi();
     if (!api || !motionOn() || targets == null) return null;
     try { return api.animate(targets, params); } catch (err) { return null; }
+  }
+  function bumpSteps(el) {
+    if (!el || !motionOn()) return;
+    el.classList.remove('is-steps-pop');
+    if (!animeApi()) {
+      void el.offsetWidth;
+      el.classList.add('is-steps-pop');
+      return;
+    }
+    var token = ++stepsBumpToken;
+    var anim = playAnim(el, {
+      scale: [
+        { to: 1.12, duration: 160, ease: 'outQuad' },
+        { to: 1, duration: 200, ease: 'outQuad' }
+      ]
+    });
+    if (!anim) {
+      void el.offsetWidth;
+      el.classList.add('is-steps-pop');
+      return;
+    }
+    setTimeout(function () {
+      if (token !== stepsBumpToken) return;
+      el.style.transform = '';
+    }, 420);
   }
   function bumpNumber(el) {
     if (!el || !motionOn()) return;

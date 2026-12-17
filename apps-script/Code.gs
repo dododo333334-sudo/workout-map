@@ -8,6 +8,9 @@
 var MENU_SHEET = '菜單';
 var LOG_SHEET = '紀錄';
 var HELP_SHEET = '說明';
+// 「步數」：iPhone「捷徑」自動化定時把 Apple 健康的今日步數 POST 進來，一天一列。
+var STEPS_SHEET = '步數';
+var STEPS_HEAD = ['日期', '步數', '更新時間'];
 var MENU_HEAD = ['日期', '課表', '順序', '動作', '組數', '目標次數', '建議重量', '單位', '每邊', '休息秒數', '備註'];
 // 前 8 欄給人看；時間戳、備註、ID 放後面，ID 用來修改或撤銷同一組。
 // 「實際順序」加在最後，舊表補欄時不會把既有欄位往右推。
@@ -86,6 +89,7 @@ function ensureSheets_(ss) {
     log.getRange(2, 9, lr, 1).setNumberFormat('@');
     log.setFrozenRows(1);
   }
+  ensureSteps_(ss);
   ensureHelp_(ss);
   var blank = ss.getSheetByName('工作表1') || ss.getSheetByName('Sheet1');
   if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(blank);
@@ -106,8 +110,9 @@ function doGet(e) {
     if (p.action === 'dates') return json_({ result: 'success', dates: dates, today: today });
     // 'menu'（或沒有 action）就是讀當天菜單；其他 action 一律明確報錯，不要靜靜回菜單。
     // train.js 用的 action 都要在這裡出現，scripts/checks/actions.js 會對照，少了就讓 check.sh 失敗。
-    if (p.action === 'menu' || !p.action) return json_(menuResponse_(menu, records, dates, today, p));
-    if (p.action === 'menuRange') return json_(menuRangeResponse_(menu, records, dates, today, p));
+    var steps = loadStepsCached_(ss);
+    if (p.action === 'menu' || !p.action) return json_(menuResponse_(menu, records, dates, today, p, steps));
+    if (p.action === 'menuRange') return json_(menuRangeResponse_(menu, records, dates, today, p, steps));
     return json_({ result: 'error', error: '不認得的動作：' + p.action });
   } catch (err) {
     return json_({ result: 'error', error: '讀取失敗：' + err.message });
@@ -115,7 +120,7 @@ function doGet(e) {
 }
 
 // 讀當天菜單：挑日期、列出該天動作、當天已記的組、上次成績。
-function menuResponse_(menu, records, dates, today, p) {
+function menuResponse_(menu, records, dates, today, p, steps) {
   var date = p.date && isIso_(p.date) ? p.date : pickDate_(dates, today);
   var items = menu.filter(function (m) { return m.date === date; });
   items.sort(function (a, b) { return a.order - b.order; });
@@ -123,13 +128,15 @@ function menuResponse_(menu, records, dates, today, p) {
   return {
     result: 'success', today: today, date: date, dates: dates, items: items,
     logged: records.filter(function (r) { return r.date === date; }),
-    last: lastResults_(records, names, date)
+    last: lastResults_(records, names, date),
+    // 這天的步數 { count, updatedAt }；還沒同步就是 null。
+    steps: stepsFor_(steps, date)
   };
 }
 
 // 一次讀一段日期的菜單。每一天的形狀跟 action=menu 一樣，舊的 menu 回應不變。
 // 含頭尾最多 MENU_RANGE_MAX 天，避免一次把整本紀錄算太久。
-function menuRangeResponse_(menu, records, dates, today, p) {
+function menuRangeResponse_(menu, records, dates, today, p, steps) {
   if (!isRealIso_(p.from) || !isRealIso_(p.to)) return { result: 'error', error: '日期格式不對' };
   if (p.from > p.to) return { result: 'error', error: '結束日期要比開始日期晚' };
   var days = inclusiveDays_(p.from, p.to);
@@ -137,7 +144,7 @@ function menuRangeResponse_(menu, records, dates, today, p) {
   var menus = {};
   var cursor = p.from;
   while (cursor <= p.to) {
-    menus[cursor] = menuResponse_(menu, records, dates, today, { date: cursor });
+    menus[cursor] = menuResponse_(menu, records, dates, today, { date: cursor }, steps);
     cursor = shiftIso_(cursor, 1);
     if (Object.keys(menus).length > MENU_RANGE_MAX) break;
   }
@@ -153,6 +160,8 @@ function doPost(e) {
   }
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    // iPhone「捷徑」同步步數：{ action: 'steps', steps: 8420, date?: 'YYYY-MM-DD' }
+    if (body && !Array.isArray(body) && body.action === 'steps') return json_(writeSteps_(body));
     var ops = Array.isArray(body.ops) ? body.ops : [body];
     var sh = ensureSheets_(SpreadsheetApp.getActiveSpreadsheet());
     var done = [];
@@ -172,6 +181,93 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ---- 步數（iPhone 捷徑同步）----
+
+function ensureSteps_(ss) {
+  var sheet = ss.getSheetByName(STEPS_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(STEPS_SHEET);
+    sheet.getRange(1, 1, 1, STEPS_HEAD.length).setValues([STEPS_HEAD]);
+    var n = sheet.getMaxRows() - 1;
+    sheet.getRange(2, 1, n, 1).setNumberFormat('@');
+    sheet.getRange(2, 3, n, 1).setNumberFormat('@');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+// 步數容錯：數字或字串（可含逗號、空白、小數，例如 "8,420.5"），四捨五入成非負整數；不行就回 null。
+function parseSteps_(v) {
+  var n;
+  if (typeof v === 'number') n = v;
+  else if (typeof v === 'string') {
+    var t = v.replace(/[\s,\uFF0C\u00A0]/g, '');
+    if (!/^\d+(\.\d+)?$/.test(t)) return null;
+    n = Number(t);
+  } else return null;
+  if (!isFinite(n) || n < 0) return null;
+  return Math.round(n);
+}
+
+function writeSteps_(body) {
+  var steps = parseSteps_(body.steps);
+  if (steps == null) return { ok: false, error: '步數不是有效的數字' };
+  var date;
+  if (body.date == null || String(body.date).trim() === '') date = todayIso_();
+  else {
+    date = isoOf_(String(body.date).trim());
+    if (!isRealIso_(date)) return { ok: false, error: '日期格式不對，請用 YYYY-MM-DD' };
+  }
+  var updatedAt = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+  var sheet = ensureSteps_(SpreadsheetApp.getActiveSpreadsheet());
+  sheet.getRange(2, 1, Math.max(sheet.getMaxRows() - 1, 1), 1).setNumberFormat('@');
+  var n = sheet.getLastRow() - 1;
+  var row = 0;
+  if (n > 0) {
+    var dates = sheet.getRange(2, 1, n, 1).getValues();
+    for (var i = 0; i < dates.length; i++) {
+      if (isoOf_(dates[i][0]) === date) { row = i + 2; break; }
+    }
+  }
+  var target = row || sheet.getLastRow() + 1;
+  if (target > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 100);
+  sheet.getRange(target, 1, 1, 3).setValues([[date, steps, updatedAt]]);
+  // 清掉讀取暫存（含步數），下一次 menu / menuRange 就讀得到新步數。
+  invalidateReadCache_();
+  return { ok: true, date: date, steps: steps, updatedAt: updatedAt };
+}
+
+// 回傳 { 'YYYY-MM-DD': { count, updatedAt } }。讀不到就當沒有步數，不影響菜單。
+function readSteps_(ss) {
+  var out = {};
+  try {
+    var sheet = ss.getSheetByName(STEPS_SHEET);
+    if (!sheet) return out;
+    var n = sheet.getLastRow() - 1;
+    if (n < 1) return out;
+    sheet.getRange(2, 1, n, 3).getValues().forEach(function (r) {
+      var d = isoOf_(r[0]);
+      var c = parseSteps_(typeof r[1] === 'number' ? r[1] : String(r[1]));
+      if (!d || c == null || String(r[1]).trim() === '') return;
+      var at = r[2] instanceof Date ? Utilities.formatDate(r[2], TZ, 'yyyy-MM-dd HH:mm') : String(r[2] || '').trim();
+      out[d] = { count: c, updatedAt: at };
+    });
+  } catch (err) {}
+  return out;
+}
+
+function loadStepsCached_(ss) {
+  var pack = cacheRead_('steps');
+  if (pack.hit) return pack.value;
+  var steps = readSteps_(ss);
+  cacheWrite_('steps', steps, pack.gen);
+  return steps;
+}
+
+function stepsFor_(steps, date) {
+  return steps && Object.prototype.hasOwnProperty.call(steps, date) ? steps[date] : null;
 }
 
 function ensureHelp_(ss) {
@@ -437,7 +533,7 @@ function cacheGen_(kind) {
 function invalidateReadCache_() {
   try {
     var cache = scriptCache_();
-    ['log', 'menu'].forEach(function (kind) {
+    ['log', 'menu', 'steps'].forEach(function (kind) {
       var key = cacheGenKey_(kind);
       var old = cache.get(key) || '0';
       cache.put(key, newCacheGen_(), CACHE_GEN_TTL_SEC);
