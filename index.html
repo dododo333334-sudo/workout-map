@@ -39,6 +39,28 @@
       <button type="button" id="today-retry" class="today-retry">重試</button>
     </div>
     <button type="button" id="today-sync" class="today-sync"></button>
+    <div id="today-steps" class="today-steps" role="status" aria-live="polite" aria-atomic="true" hidden>
+      <span class="today-steps-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+          <g fill="currentColor">
+            <ellipse cx="8" cy="16.2" rx="2.15" ry="3.15" transform="rotate(-18 8 16.2)"/>
+            <circle cx="6.15" cy="11.15" r="1.05"/>
+            <circle cx="8.15" cy="10.15" r="1.05"/>
+            <circle cx="10.05" cy="11.05" r="0.95"/>
+            <ellipse cx="16.15" cy="10.7" rx="2.15" ry="3.15" transform="rotate(16 16.15 10.7)"/>
+            <circle cx="14.25" cy="5.7" r="1.05"/>
+            <circle cx="16.35" cy="4.8" r="1.05"/>
+            <circle cx="18.15" cy="5.85" r="0.95"/>
+          </g>
+        </svg>
+      </span>
+      <span class="today-steps-kicker" aria-hidden="true">走路步數</span>
+      <span class="today-steps-figure" aria-hidden="true">
+        <span class="today-steps-count" id="today-steps-count"></span><span class="today-steps-unit">步</span>
+        <span class="today-steps-meta" id="today-steps-meta"></span>
+      </span>
+      <span class="today-steps-live" id="today-steps-live"></span>
+    </div>
     <div id="today-loading" class="today-loading" hidden role="status" aria-live="polite">
       <span class="today-spin" aria-hidden="true"></span>
       <span id="today-loading-text">讀取菜單中…</span>
