@@ -248,19 +248,53 @@ assert.strictEqual(T.menuRangeUnsupported(null, 'HTTP 500'), false);
 assert.strictEqual(T.menuRangeUnsupported(null, '試算表還沒開通或暫時連不上'), false);
 assert.strictEqual(T.menuRangeUnsupported({ result: 'error', error: '一次最多讀 14 天' }), false);
 
-assert.deepStrictEqual(T.stepsDisplay(null, '2026-12-17'), { synced: false, countText: '', meta: '', status: '尚未同步' });
-assert.strictEqual(T.stepsDisplay(undefined, '2026-12-17').synced, false);
+assert.strictEqual(T.STEPS_GOAL, 7000);
+const stepsBlank = {
+  synced: false, countText: '', meta: '', status: '尚未同步',
+  percent: null, percentText: '', goalLabel: '', goalHint: '', ratio: 0, met: false
+};
+assert.deepStrictEqual(T.stepsDisplay(null, '2026-12-17'), stepsBlank);
+assert.deepStrictEqual(T.stepsDisplay(undefined, '2026-12-17'), stepsBlank);
 assert.strictEqual(T.stepsDisplay({}, '2026-12-17').status, '尚未同步');
+assert.strictEqual(T.stepsDisplay({}, '2026-12-17').percent, null);
+assert.strictEqual(T.stepsDisplay({}, '2026-12-17').percentText, '');
+assert.strictEqual(T.stepsDisplay({}, '2026-12-17').goalLabel, '');
 assert.strictEqual(T.stepsDisplay({ count: -3 }, '2026-12-17').synced, false);
+assert.strictEqual(T.stepsDisplay({ count: -3 }, '2026-12-17').percent, null);
 assert.deepStrictEqual(T.stepsDisplay({ count: 8420, updatedAt: '2026-12-17 14:30' }, '2026-12-17'), {
-  synced: true, countText: '8,420', meta: '14:30 更新', status: '8,420 步，14:30 更新'
+  synced: true, countText: '8,420', meta: '14:30 更新', status: '8,420 步，120%，目標 7,000，14:30 更新',
+  percent: 120, percentText: '120%', goalLabel: '120% · 目標 7,000', goalHint: ' · 目標 7,000',
+  ratio: 1, met: true
 });
-assert.strictEqual(T.stepsDisplay({ count: 0, updatedAt: '2026-12-17 00:05' }, '2026-12-17').status, '0 步，00:05 更新');
+assert.strictEqual(T.stepsDisplay({ count: 0, updatedAt: '2026-12-17 00:05' }, '2026-12-17').status, '0 步，0%，目標 7,000，00:05 更新');
+assert.strictEqual(T.stepsDisplay({ count: 0, updatedAt: '2026-12-17 00:05' }, '2026-12-17').percent, 0);
+assert.strictEqual(T.stepsDisplay({ count: 0 }, '2026-12-17').goalLabel, '0% · 目標 7,000');
+assert.strictEqual(T.stepsDisplay({ count: 0 }, '2026-12-17').met, false);
+assert.strictEqual(T.stepsDisplay({ count: 0 }, '2026-12-17').ratio, 0);
 assert.strictEqual(T.stepsDisplay({ count: '8,420', updatedAt: '2026-12-17 14:30' }, '2026-12-17').countText, '8,420');
+assert.strictEqual(T.stepsDisplay({ count: '8,420' }, '2026-12-17').percent, 120);
 assert.strictEqual(T.stepsDisplay({ count: 12050, updatedAt: '2026-12-16 23:40' }, '2026-12-17').meta, '12/16 23:40 更新');
 assert.strictEqual(T.stepsDisplay({ count: 100, updatedAt: '2025-12-31 09:01' }, '2026-12-17').meta, '2025/12/31 09:01 更新');
 assert.strictEqual(T.stepsDisplay({ count: 8420, updatedAt: '2026-12-17 14:30:05' }, '2026-12-17').meta, '14:30 更新');
-assert.strictEqual(T.stepsDisplay({ count: 8420 }, '2026-12-17').status, '8,420 步');
+assert.strictEqual(T.stepsDisplay({ count: 8420 }, '2026-12-17').status, '8,420 步，120%，目標 7,000');
+// 5,950 → 85%，未達標，進度條用未封頂的比例。8,420 → 120%，條寬封頂。剛好 7,000 是 100%。
+assert.strictEqual(T.stepsDisplay({ count: 5950 }, '2026-12-17').percent, Math.round((5950 / 7000) * 100));
+assert.strictEqual(T.stepsDisplay({ count: 5950 }, '2026-12-17').percentText, '85%');
+assert.strictEqual(T.stepsDisplay({ count: 5950 }, '2026-12-17').goalLabel, '85% · 目標 7,000');
+assert.strictEqual(T.stepsDisplay({ count: 5950 }, '2026-12-17').met, false);
+assert.strictEqual(T.stepsDisplay({ count: 5950 }, '2026-12-17').ratio, 5950 / 7000);
+assert.strictEqual(T.stepsDisplay({ count: '5,950' }, '2026-12-17').percent, 85);
+assert.strictEqual(T.stepsDisplay({ count: 7000 }, '2026-12-17').percent, 100);
+assert.strictEqual(T.stepsDisplay({ count: 7000 }, '2026-12-17').met, true);
+assert.strictEqual(T.stepsDisplay({ count: 7000 }, '2026-12-17').ratio, 1);
+assert.strictEqual(T.stepsDisplay({ count: 8420 }, '2026-12-17').percent, 120);
+assert.strictEqual(T.stepsDisplay({ count: 6965 }, '2026-12-17').percent, 100);
+assert.strictEqual(T.stepsDisplay({ count: 6965 }, '2026-12-17').met, true);
+assert.strictEqual(T.stepsDisplay({ count: 6930 }, '2026-12-17').percent, 99);
+assert.strictEqual(T.stepsDisplay({ count: 6930 }, '2026-12-17').met, false);
+assert.strictEqual(T.stepsDisplay({ count: 20000 }, '2026-12-17').percent, 286);
+assert.strictEqual(T.stepsDisplay({ count: 20000 }, '2026-12-17').ratio, 1);
+assert.strictEqual(T.stepsDisplay({ count: 5950.4 }, '2026-12-17').percent, 85);
 
 const serverRows = [{ id: 'a', reps: 8 }, { id: 'b', reps: 5 }];
 const localRows = [{ id: 'a', reps: 10 }, { id: 'c', reps: 6 }];

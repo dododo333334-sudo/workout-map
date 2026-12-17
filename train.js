@@ -33,6 +33,7 @@
   var revealedDate = null;
   var revealStarted = 0;
   var stepsBumpToken = 0;
+  var stepsFillAnim = null;
   // 本地寫入的代數。預抓或背景刷新開始得比它早，就不能用那次回應蓋掉剛存的紀錄。
   var writeRev = 0;
   var netSeq = 0;
@@ -576,16 +577,70 @@
     node.hidden = false;
     node.setAttribute('data-sig', sig);
     node.classList.toggle('is-unsynced', !view.synced);
+    node.classList.toggle('is-met', !!(view.synced && view.met));
     var countEl = $('today-steps-count');
     var metaEl = $('today-steps-meta');
     var live = $('today-steps-live');
+    var goal = $('today-steps-goal');
+    var pctNum = $('today-steps-pct-num');
+    var pctHint = $('today-steps-pct-hint');
+    var fill = $('today-steps-fill');
     if (countEl) countEl.textContent = view.synced ? view.countText : '尚未同步';
     if (metaEl) metaEl.textContent = view.synced ? view.meta : '';
+    if (pctNum) pctNum.textContent = view.synced ? view.percentText : '';
+    if (pctHint) pctHint.textContent = view.synced ? view.goalHint : '';
     if (live) {
       var day = shortDate(data.date);
       live.textContent = view.synced ? (day + '，' + view.status) : (day + '，走路步數尚未同步');
     }
+    if (view.synced) showStepsGoal(goal, fill, view.ratio);
+    else hideStepsGoal(goal, fill);
     if (prev && view.synced && countEl) bumpSteps(countEl);
+  }
+  // 進度條只動 scaleX（寬度上限 100%）。從尚未同步出現時由 0 長出來；換日則從目前位置過渡。
+  function showStepsGoal(goal, fill, ratio) {
+    if (!goal) return;
+    var wasHidden = !!goal.hidden;
+    goal.hidden = false;
+    if (wasHidden && fill && motionOn()) {
+      fill.style.transform = 'scaleX(0)';
+      void fill.offsetWidth;
+    }
+    setStepsFill(fill, ratio);
+  }
+  function hideStepsGoal(goal, fill) {
+    if (goal) goal.hidden = true;
+    if (stepsFillAnim) {
+      try { if (typeof stepsFillAnim.pause === 'function') stepsFillAnim.pause(); } catch (err) {}
+      stepsFillAnim = null;
+    }
+    if (fill) fill.style.transform = 'scaleX(0)';
+  }
+  function setStepsFill(fill, ratio) {
+    if (!fill) return;
+    var next = ratio > 0 ? Math.min(1, ratio) : 0;
+    fill.style.transformOrigin = 'left center';
+    if (stepsFillAnim) {
+      try { if (typeof stepsFillAnim.pause === 'function') stepsFillAnim.pause(); } catch (err) {}
+      stepsFillAnim = null;
+    }
+    if (!motionOn()) {
+      fill.style.transform = 'scaleX(' + next + ')';
+      return;
+    }
+    var anim = playAnim(fill, { scaleX: next, duration: 320, ease: 'outCubic' });
+    if (!anim) {
+      fill.classList.add('is-steps-fill');
+      fill.style.transform = 'scaleX(' + next + ')';
+      return;
+    }
+    stepsFillAnim = anim;
+    // 動畫結束後把終點寫回，避免函式庫收尾時把 transform 清掉，條又縮回 0。
+    setTimeout(function () {
+      if (stepsFillAnim !== anim) return;
+      fill.style.transform = 'scaleX(' + next + ')';
+      stepsFillAnim = null;
+    }, 360);
   }
   function paintDates() {
     var data = state.data;
