@@ -435,6 +435,93 @@
     return isoFromDate_(dt);
   }
 
+  // 拒絕 2/31 這種會被 Date 進位的字串，避免日期導覽多出一天或少一天。
+  function realIso_(iso) {
+    var p = isoParts_(iso);
+    if (!p) return '';
+    var dt = new Date(p.y, p.m - 1, p.d);
+    if (dt.getFullYear() !== p.y || dt.getMonth() !== p.m - 1 || dt.getDate() !== p.d) return '';
+    return isoFromDate_(dt);
+  }
+
+  var WEEKDAYS_ = '日一二三四五六';
+  var REST_DAY_ = '休息日';
+
+  function shortDateLabel(iso) {
+    var real = realIso_(iso);
+    var p = isoParts_(real);
+    if (!p) return '';
+    var dt = new Date(p.y, p.m - 1, p.d);
+    return Number(p.m) + '/' + Number(p.d) + '（' + WEEKDAYS_.charAt(dt.getDay()) + '）';
+  }
+
+  // 日期標題。今天才加「今天」，下拉選項不要加。
+  function dateTitle(iso, today) {
+    var head = shortDateLabel(iso);
+    if (!head) return '';
+    if (today && realIso_(iso) === realIso_(today)) return head + ' 今天';
+    return head;
+  }
+
+  function dateOptionLabel(iso, day) {
+    var head = shortDateLabel(iso);
+    var name = day == null ? '' : String(day).trim();
+    if (!head) return name || String(iso || '');
+    return name ? head + ' ' + name : head;
+  }
+
+  // 菜單 dates 只有有排課的日子。導覽要補上中間每個日曆日，休息日才能看到步數。
+  // 從最早的菜單日到「今天與最後一個菜單日中較晚者」。今天比第一個菜單還早時，
+  // 起點改成今天，否則打開今天之後無法往後切。完全沒有菜單時，至少留下今天。
+  function calendarDates(menuDates, today) {
+    var byDate = {};
+    (Array.isArray(menuDates) ? menuDates : []).forEach(function (entry) {
+      if (!entry || typeof entry !== 'object') return;
+      var iso = realIso_(entry.date);
+      if (!iso || Object.prototype.hasOwnProperty.call(byDate, iso)) return;
+      byDate[iso] = String(entry.day == null ? '' : entry.day).trim();
+    });
+    var keys = Object.keys(byDate).sort();
+    var todayReal = realIso_(today);
+    var start = keys.length ? keys[0] : todayReal;
+    var end = keys.length ? keys[keys.length - 1] : todayReal;
+    if (todayReal) {
+      if (!start || todayReal < start) start = todayReal;
+      if (!end || todayReal > end) end = todayReal;
+    }
+    if (!start || !end || start > end) return [];
+    var out = [];
+    var cursor = start;
+    var guard = 0;
+    while (cursor <= end && guard < 3660) {
+      var scheduled = Object.prototype.hasOwnProperty.call(byDate, cursor);
+      out.push({
+        date: cursor,
+        day: scheduled ? byDate[cursor] : REST_DAY_,
+        rest: !scheduled
+      });
+      var next = shiftIso_(cursor, 1);
+      if (!next || next <= cursor) break;
+      cursor = next;
+      guard += 1;
+    }
+    return out;
+  }
+
+  function emptyDayMessage(rest) {
+    if (rest) return '這天是休息日，沒有排訓練菜單。可按下面「＋ 加一個動作」自己記。';
+    return '這天沒有菜單。可以請 Luna 在試算表「菜單」分頁寫，或按下面「＋ 加一個動作」自己記。';
+  }
+
+  // 這次開啟已經預抓或讀過的日子，快取裡有 steps 就不必再打一支 menu。
+  // 重試、這次還沒抓過、或舊快取沒有 steps 欄位，仍要向後端要。
+  function menuFetchNeeded(cached, warm, force) {
+    if (force || !warm) return true;
+    if (!cached || cached.result !== 'success' || !cached.date) return true;
+    if (!Object.prototype.hasOwnProperty.call(cached, 'steps')) return true;
+    return false;
+  }
+
   // 今天所在的週一到週日，再往前後各墊幾天。pad 2 是 11 天，給後端 14 天上限留餘裕。
   function prefetchWindow(today, padDays) {
     var pad = padDays == null ? 2 : padDays;
@@ -559,6 +646,8 @@
     assignOrder: assignOrder, sessionSummary: sessionSummary, summaryLine: summaryLine,
     alarmPending: alarmPending, ringDash: ringDash,
     prefetchWindow: prefetchWindow, menuRangeUnsupported: menuRangeUnsupported,
+    shortDateLabel: shortDateLabel, dateTitle: dateTitle, dateOptionLabel: dateOptionLabel,
+    calendarDates: calendarDates, emptyDayMessage: emptyDayMessage, menuFetchNeeded: menuFetchNeeded,
     mergeMenuLogged: mergeMenuLogged, mapPool: mapPool
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

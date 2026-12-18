@@ -9,7 +9,6 @@
   var KEY_RECORDS = 'workout-map.sheet-records';
   var KEY_EDITS = 'workout-map.today-edits';
   var T = window.WMTrain;
-  var WEEK = '日一二三四五六';
 
   var state = { data: null, date: null, dates: [], loading: false, error: '', active: false };
   var restTimer = null;
@@ -40,6 +39,8 @@
   var loadSeq = 0;
   var prefetched = false;
   var prefetching = false;
+  // 這次開啟裡，menu 或 menuRange 已經寫進快取的日期。切到這些日子不再重抓。
+  var warmDates = {};
   var inflightOps = [];
   var tombstones = {};
 
@@ -64,9 +65,11 @@
     return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
   }
   function shortDate(iso) {
-    var p = iso.split('-');
+    if (T.shortDateLabel) return T.shortDateLabel(iso);
+    var p = String(iso || '').split('-');
+    if (p.length !== 3) return '';
     var wd = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay();
-    return Number(p[1]) + '/' + Number(p[2]) + '（' + WEEK.charAt(wd) + '）';
+    return Number(p[1]) + '/' + Number(p[2]) + '（' + '日一二三四五六'.charAt(wd) + '）';
   }
   function newId() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -221,29 +224,44 @@
     writeJson(KEY_CACHE, cache);
     return merged;
   }
-  function load(date) {
-    var seq = ++loadSeq;
-    var requested = date || '';
-    state.loading = true;
-    state.error = '';
-    if (requested) state.date = requested;
+  function markWarm(data) {
+    if (data && data.date) warmDates[data.date] = true;
+    return data;
+  }
+  function cachedMenu(date) {
     var cache = readJson(KEY_CACHE, {});
-    var cached = requested ? cache[requested] : cache['default'];
-    if (cached && cached.date && (!requested || cached.date === requested)) {
+    var cached = cache[date];
+    if (cached && cached.date === date) return cached;
+    var fallback = cache['default'];
+    if (fallback && fallback.date === date) return fallback;
+    return null;
+  }
+  function load(date, force) {
+    var seq = ++loadSeq;
+    // 一律帶日期。不帶的話後端會跳到最近有菜單的日子，休息日的步數就看不到。
+    var requested = date || todayIso();
+    state.error = '';
+    state.date = requested;
+    var cached = cachedMenu(requested);
+    if (cached) {
       state.data = cached;
-      if (!state.date) state.date = cached.date;
       if (cached.dates) state.dates = cached.dates;
-    } else if (requested) {
+    } else {
       state.data = null;
     }
+    // 一週預抓已經有這天（含休息日）就直接畫，不再為了切換多打一支 menu。
+    if (cached && T.menuFetchNeeded && !T.menuFetchNeeded(cached, !!warmDates[requested], !!force)) {
+      state.loading = false;
+      render();
+      return Promise.resolve();
+    }
+    state.loading = true;
     render();
     var guard = fetchGuard();
-    guard.rememberDefault = !requested;
-    var params = { action: 'menu', today: todayIso() };
-    // 第一次開啟不帶日期，讓伺服器決定今天；使用者點的日期才帶 date。
-    if (requested) params.date = requested;
+    guard.rememberDefault = requested === todayIso();
+    var params = { action: 'menu', today: todayIso(), date: requested };
     return getJson(params).then(function (data) {
-      var merged = acceptFetched(data, guard);
+      var merged = markWarm(acceptFetched(data, guard));
       if (seq !== loadSeq || !merged) return;
       state.data = merged;
       state.date = merged.date;
@@ -270,6 +288,7 @@
     }
     setTimeout(run, 500);
   }
+  // 以今天為中心抓一週。區間裡的休息日也在 menuRange 裡，切過去直接用快取，不必逐日另抓。
   function prefetchAround(today) {
     if (prefetching || !T.prefetchWindow) return;
     var span = T.prefetchWindow(today, 2);
@@ -281,7 +300,7 @@
       var menus = data.menus || {};
       Object.keys(menus).forEach(function (d) {
         var entry = menus[d];
-        if (entry && entry.date) acceptFetched(entry, guard);
+        if (entry && entry.date) markWarm(acceptFetched(entry, guard));
       });
     }, function (err) {
       if (T.menuRangeUnsupported(null, err && err.message)) return prefetchDates(span.dates, guard);
@@ -290,7 +309,7 @@
   function prefetchDates(dates, guard) {
     return T.mapPool(dates, 2, function (d) {
       return getJson({ action: 'menu', date: d, today: todayIso() }).then(function (data) {
-        acceptFetched(data, guard);
+        markWarm(acceptFetched(data, guard));
       }, function () {});
     });
   }
@@ -492,7 +511,10 @@
     cards.forEach(function (card, i) { cardOrder[data.date][card.key] = i; });
     var hidden = hiddenFor(data.date);
     var visible = cards.filter(function (card) { return !hidden[card.key]; });
-    if (!cards.length) list.appendChild(make('li', 'today-empty', '這天沒有菜單。可以請 Luna 在試算表「菜單」分頁寫，或按下面「＋ 加一個動作」自己記。'));
+    if (!cards.length) {
+      var entry = dateEntry(data.date);
+      list.appendChild(make('li', 'today-empty', T.emptyDayMessage(entry && entry.rest)));
+    }
     else if (!visible.length) {
       var empty = make('li', 'today-empty', '今天的動作都跳過了。');
       empty.id = 'today-all-skipped';
@@ -521,8 +543,24 @@
     }
   }
 
+  function menuDateList() {
+    if (state.data && Array.isArray(state.data.dates)) return state.data.dates;
+    if (Array.isArray(state.dates) && state.dates.length) return state.dates;
+    return null;
+  }
+  // 有菜單清單就補上每個日曆日；還沒讀到清單時只放目前這天，先不要把它標成休息日。
   function knownDates() {
-    return (state.data && state.data.dates && state.data.dates.length) ? state.data.dates : (state.dates || []);
+    var raw = menuDateList();
+    var today = todayIso();
+    if (raw && T.calendarDates) return T.calendarDates(raw, today);
+    var current = (state.data && state.data.date) || state.date || today;
+    if (!current) return [];
+    return [{ date: current, day: '', rest: false }];
+  }
+  function dateEntry(iso) {
+    var dates = knownDates();
+    for (var i = 0; i < dates.length; i++) if (dates[i].date === iso) return dates[i];
+    return null;
   }
   function paintLoading() {
     var panel = $('panel-today');
@@ -648,18 +686,23 @@
     var current = (data && data.date) || state.date;
     var idx = current ? dates.map(function (d) { return d.date; }).indexOf(current) : -1;
     var cur = idx >= 0 ? dates[idx] : null;
-    $('today-date').textContent = current ? shortDate(current) + (current === todayIso() ? ' 今天' : '') : '—';
-    $('today-day').textContent = cur ? cur.day : '';
+    var today = todayIso();
+    $('today-date').textContent = current ? (T.dateTitle ? T.dateTitle(current, today) : shortDate(current)) : '—';
+    var dayEl = $('today-day');
+    dayEl.textContent = cur && cur.day ? cur.day : '';
+    dayEl.classList.toggle('is-rest', !!(cur && cur.rest));
     $('today-prev').disabled = idx <= 0;
     $('today-next').disabled = idx < 0 || idx >= dates.length - 1;
     var pick = $('today-pick');
     pick.textContent = '';
     dates.forEach(function (d) {
-      var opt = make('option', null, shortDate(d.date) + ' ' + d.day);
+      var label = T.dateOptionLabel ? T.dateOptionLabel(d.date, d.day) : (shortDate(d.date) + (d.day ? ' ' + d.day : ''));
+      var opt = make('option', null, label);
       opt.value = d.date;
       if (current && d.date === current) opt.selected = true;
       pick.appendChild(opt);
     });
+    if (current) pick.value = current;
   }
 
   function loadText(unit, perSide) { return unit + (perSide ? ' 每邊' : ''); }
@@ -1630,7 +1673,7 @@
   function show() {
     var first = !state.data && !state.loading;
     state.active = true;
-    if (first) load(null);
+    if (first) load(todayIso());
     else render();
     showRest();
     flush();
@@ -1649,7 +1692,7 @@
     $('today-prev').addEventListener('click', function () { step(-1); });
     $('today-next').addEventListener('click', function () { step(1); });
     $('today-pick').addEventListener('change', function (e) { load(e.target.value); });
-    $('today-retry').addEventListener('click', function () { load(state.date); });
+    $('today-retry').addEventListener('click', function () { load(state.date, true); });
     $('today-sync').addEventListener('click', function () { flush(); });
     $('rest-minus').addEventListener('click', function () { adjustRest(-15); });
     $('rest-plus').addEventListener('click', function () { adjustRest(15); });
