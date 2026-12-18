@@ -241,6 +241,132 @@ assert.deepStrictEqual([T.prefetchWindow('2026-12-14', 2).from, T.prefetchWindow
 assert.strictEqual(T.prefetchWindow('2026-12-20', 0).dates.length, 7, '週日也算在同一週');
 assert.ok(T.prefetchWindow('2026-12-16', 3).dates.length <= 14);
 
+// 日期導覽要含每個日曆日。2026-12-18 是週五、休息日，前後是有排課的日子。
+assert.strictEqual(new Date(2026, 11, 18).getDay(), 5);
+assert.strictEqual(T.shortDateLabel('2026-12-18'), '12/18（五）');
+assert.strictEqual(T.dateTitle('2026-12-18', '2026-12-18'), '12/18（五） 今天');
+assert.strictEqual(T.dateTitle('2026-12-17', '2026-12-18'), '12/17（四）');
+assert.strictEqual(T.dateOptionLabel('2026-12-18', '休息日'), '12/18（五） 休息日');
+assert.strictEqual(T.dateOptionLabel('2026-12-17', 'Day C'), '12/17（四） Day C');
+assert.strictEqual(T.dateOptionLabel('2026-01-01', '休息日'), '1/1（四） 休息日');
+assert.strictEqual(T.dateTitle('2025-12-31', '2026-12-18'), '12/31（三）');
+assert.ok(!T.dateOptionLabel('2026-12-18', '休息日').includes('今天'), '下拉選項不加今天');
+assert.strictEqual(T.dateOptionLabel('2026-12-17', ''), '12/17（四）');
+
+const liveMenus = [
+  { date: '2026-12-08', day: 'Day B' },
+  { date: '2026-12-10', day: 'Day C' },
+  { date: '2026-12-15', day: 'Day A' },
+  { date: '2026-12-16', day: 'Day B' },
+  { date: '2026-12-17', day: 'Day C' },
+  { date: '2026-12-21', day: 'Day A' },
+  { date: '2026-12-22', day: 'Day B' },
+  { date: '2026-12-24', day: 'Day C' }
+];
+const adam = T.calendarDates(liveMenus, '2026-12-18');
+assert.strictEqual(adam[0].date, '2026-12-08');
+assert.strictEqual(adam[adam.length - 1].date, '2026-12-24');
+assert.strictEqual(adam.length, 17, '12/8 到 12/24 每個日曆日');
+const byAdam = {};
+adam.forEach(function (d) { byAdam[d.date] = d; });
+assert.deepStrictEqual(byAdam['2026-12-18'], { date: '2026-12-18', day: '休息日', rest: true });
+assert.deepStrictEqual(byAdam['2026-12-17'], { date: '2026-12-17', day: 'Day C', rest: false });
+assert.strictEqual(byAdam['2026-12-19'].rest, true);
+assert.strictEqual(byAdam['2026-12-20'].rest, true);
+assert.strictEqual(byAdam['2026-12-21'].day, 'Day A');
+assert.strictEqual(byAdam['2026-12-09'].rest, true);
+assert.strictEqual(byAdam['2026-12-23'].rest, true);
+const todayIdx = adam.findIndex(function (d) { return d.date === '2026-12-18'; });
+assert.strictEqual(adam[todayIdx - 1].date, '2026-12-17', '前一天不要從 12/18 跳回 12/17 以外');
+assert.strictEqual(adam[todayIdx + 1].date, '2026-12-19', '後一天不要從 12/18 直接跳到 12/21');
+
+const month = T.calendarDates([
+  { date: '2026-01-30', day: 'Day A' },
+  { date: '2026-02-02', day: 'Day B' }
+], '2026-01-31');
+assert.deepStrictEqual(month.map(function (d) { return d.date; }), [
+  '2026-01-30', '2026-01-31', '2026-02-01', '2026-02-02'
+]);
+assert.strictEqual(month[1].rest, true);
+assert.strictEqual(month[2].rest, true);
+
+const year = T.calendarDates([
+  { date: '2025-12-30', day: 'Day C' },
+  { date: '2026-01-02', day: '上肢' }
+], '2026-01-01');
+assert.deepStrictEqual(year.map(function (d) { return d.date + '|' + d.day + '|' + d.rest; }), [
+  '2025-12-30|Day C|false',
+  '2025-12-31|休息日|true',
+  '2026-01-01|休息日|true',
+  '2026-01-02|上肢|false'
+]);
+
+const leap = T.calendarDates([{ date: '2024-02-28', day: 'Day A' }], '2024-03-01');
+assert.deepStrictEqual(leap.map(function (d) { return d.date; }), ['2024-02-28', '2024-02-29', '2024-03-01']);
+assert.strictEqual(leap[1].day, '休息日');
+assert.strictEqual(leap[2].rest, true);
+
+assert.deepStrictEqual(T.calendarDates([], '2026-12-18'), [
+  { date: '2026-12-18', day: '休息日', rest: true }
+]);
+assert.deepStrictEqual(T.calendarDates(null, '2026-12-18'), [
+  { date: '2026-12-18', day: '休息日', rest: true }
+]);
+assert.deepStrictEqual(T.calendarDates(undefined, ''), []);
+assert.deepStrictEqual(T.calendarDates([{ date: '2026-02-29', day: 'Day A' }], '2026-03-01'), [
+  { date: '2026-03-01', day: '休息日', rest: true }
+], '2026 不是閏年，2/29 不能算進導覽');
+
+const early = T.calendarDates([{ date: '2026-12-21', day: 'Day A' }], '2026-12-18');
+assert.strictEqual(early[0].date, '2026-12-18');
+assert.strictEqual(early[0].rest, true);
+assert.strictEqual(early[early.length - 1].date, '2026-12-21');
+assert.strictEqual(early[early.length - 1].day, 'Day A');
+
+const late = T.calendarDates([{ date: '2026-12-17', day: 'Day C' }], '2026-12-18');
+assert.deepStrictEqual(late.map(function (d) { return d.date; }), ['2026-12-17', '2026-12-18']);
+assert.strictEqual(late[1].rest, true);
+
+const bad = T.calendarDates([
+  { date: '2026-02-31', day: 'Day A' },
+  { date: 'nope', day: 'Day B' },
+  { date: '2026-03-01', day: 'Day C' }
+], '2026-03-01');
+assert.deepStrictEqual(bad, [{ date: '2026-03-01', day: 'Day C', rest: false }]);
+
+const src = [{ date: '2026-12-17', day: 'Day C' }];
+T.calendarDates(src, '2026-12-18');
+assert.deepStrictEqual(src, [{ date: '2026-12-17', day: 'Day C' }]);
+
+const dup = T.calendarDates([
+  { date: '2026-12-18', day: 'Day A' },
+  { date: '2026-12-18', day: 'Day B' }
+], '2026-12-18');
+assert.strictEqual(dup.length, 1);
+assert.strictEqual(dup[0].day, 'Day A');
+assert.strictEqual(dup[0].rest, false);
+
+const unsorted = T.calendarDates([
+  { date: '2026-12-21', day: 'Day A' },
+  { date: '2026-12-19', day: '  自訂  ' }
+], '2026-12-20');
+assert.deepStrictEqual(unsorted.map(function (d) { return d.date + d.day; }), [
+  '2026-12-19自訂', '2026-12-20休息日', '2026-12-21Day A'
+]);
+assert.strictEqual(unsorted[0].rest, false);
+assert.strictEqual(unsorted[1].rest, true);
+
+assert.strictEqual(T.emptyDayMessage(true), '這天是休息日，沒有排訓練菜單。可按下面「＋ 加一個動作」自己記。');
+assert.strictEqual(T.emptyDayMessage(false), '這天沒有菜單。可以請 Luna 在試算表「菜單」分頁寫，或按下面「＋ 加一個動作」自己記。');
+
+const warmed = { result: 'success', date: '2026-12-19', steps: null, items: [] };
+assert.strictEqual(T.menuFetchNeeded(warmed, true, false), false, '預抓過的休息日不要再打 menu');
+assert.strictEqual(T.menuFetchNeeded({ result: 'success', date: '2026-12-17', steps: { count: 7650 }, items: [{}] }, true, false), false);
+assert.strictEqual(T.menuFetchNeeded(warmed, true, true), true, '按重試仍要向後端要');
+assert.strictEqual(T.menuFetchNeeded(warmed, false, false), true, '這次開啟還沒預抓過');
+assert.strictEqual(T.menuFetchNeeded({ result: 'success', date: '2026-12-19', items: [] }, true, false), true, '舊快取沒有 steps');
+assert.strictEqual(T.menuFetchNeeded(null, true, false), true);
+
 assert.strictEqual(T.menuRangeUnsupported(null, '不認得的動作：menuRange'), true);
 assert.strictEqual(T.menuRangeUnsupported({ result: 'success', date: '2026-12-16', items: [] }), true, '舊後端把不明 action 回成一份菜單');
 assert.strictEqual(T.menuRangeUnsupported({ result: 'success', menus: { '2026-12-16': {} } }), false);

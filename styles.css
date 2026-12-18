@@ -132,7 +132,7 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 
 /* ---------- 今日訓練 ---------- */
 :root { --ok: #1e7a46; --ok-bg: #e9f6ee; --spring: cubic-bezier(.34, 1.56, .64, 1); }
-#panel-today { padding-bottom: 150px; }
+#panel-today { padding-bottom: 150px; min-width: 0; max-width: 100%; }
 .today-dates { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; gap: 8px; align-items: stretch; margin: 2px 0 10px; max-width: 100%; }
 .today-step {
   min-height: 56px; border: 0; border-radius: 14px; background: var(--card); color: var(--primary);
@@ -148,7 +148,8 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 }
 .today-date, .today-day { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .today-date { font-weight: 800; font-size: 1.1rem; }
-.today-day { font-size: .85rem; color: var(--primary); font-weight: 700; }
+.today-day { font-size: .85rem; color: var(--primary); font-weight: 700; transition: color .2s ease; }
+.today-day.is-rest { color: var(--muted); }
 .today-refresh {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px; max-width: 100%;
   margin-top: 2px; color: var(--muted); font-size: .75rem; font-weight: 700; line-height: 1;
@@ -237,7 +238,7 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 .today-steps-count.is-steps-pop { animation: steps-pop .36s var(--spring); }
 @keyframes steps-pop { 0% { transform: scale(1); } 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
 .today-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.today-empty { padding: 24px 14px; text-align: center; color: var(--muted); background: var(--card); border-radius: 16px; }
+.today-empty { padding: 24px 14px; text-align: center; color: var(--muted); background: var(--card); border-radius: 16px; overflow-wrap: break-word; }
 .tx-card {
   position: relative;
   background: var(--card); border-radius: 16px; padding: 14px 12px 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05);
@@ -427,7 +428,7 @@ figcaption { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 .done-ok:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) {
   .rest, .tx-set.is-done .tx-done, .tx-set.is-pop, .rest.is-over .rest-time, .tx-card.is-just-done, .tx-card.is-enter, .is-num-bump, .is-steps-pop, .done-card, .done-bit, .rest.is-alert, .rest-flash.is-on, .undo-bar, .today-spin, .today-skel, .today-loading.is-fade, .today-refresh.is-fade { animation: none; }
-  .today-toast, .tx-done, .tx-del, .rest-btn, .today-step, .done-ok, .tx-card, .tx-name, .rest-ring, .tx-skip, .today-steps-fill { transition: none; }
+  .today-toast, .tx-done, .tx-del, .rest-btn, .today-step, .done-ok, .tx-card, .tx-name, .rest-ring, .tx-skip, .today-steps-fill, .today-day { transition: none; }
   .done-bit { opacity: 0; }
   .tx-card.is-enter { opacity: 1; transform: none; }
   .today-loading.is-fade, .today-refresh.is-fade { opacity: 1; }
