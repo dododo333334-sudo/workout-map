@@ -200,7 +200,6 @@
         tombstones: tombstoneList(data.date)
       });
       cache[data.date] = local;
-      if (guard.rememberDefault) cache['default'] = local;
       writeJson(KEY_CACHE, cache);
       return local;
     }
@@ -217,32 +216,28 @@
       acceptedSeq: trust ? (guard.seq || 0) : (local && local.acceptedSeq || 0)
     });
     cache[data.date] = merged;
-    if (guard.rememberDefault) cache['default'] = merged;
     writeJson(KEY_CACHE, cache);
     return merged;
   }
   function load(date) {
     var seq = ++loadSeq;
-    var requested = date || '';
+    var today = todayIso();
+    // 首次進入看今天的步數，即使今天沒有課表；不能用最近的訓練日代替。
+    var requested = date || today;
     state.loading = true;
     state.error = '';
-    if (requested) state.date = requested;
+    state.date = requested;
     var cache = readJson(KEY_CACHE, {});
-    var cached = requested ? cache[requested] : cache['default'];
-    if (cached && cached.date && (!requested || cached.date === requested)) {
-      state.data = cached;
-      if (!state.date) state.date = cached.date;
-      if (cached.dates) state.dates = cached.dates;
-    } else if (requested) {
-      state.data = null;
-    }
+    var cached = cache[requested];
+    state.data = cached && cached.date === requested ? cached : null;
+    if (state.data && state.data.dates) state.dates = state.data.dates;
     render();
     var guard = fetchGuard();
-    guard.rememberDefault = !requested;
-    var params = { action: 'menu', today: todayIso() };
-    // 第一次開啟不帶日期，讓伺服器決定今天；使用者點的日期才帶 date。
-    if (requested) params.date = requested;
-    return getJson(params).then(function (data) {
+    return getJson({ action: 'menu', today: today, date: requested }).then(function (data) {
+      if (data.date !== requested) {
+        if (seq === loadSeq) state.error = '回傳的日期不符';
+        return;
+      }
       var merged = acceptFetched(data, guard);
       if (seq !== loadSeq || !merged) return;
       state.data = merged;
@@ -522,7 +517,7 @@
   }
 
   function knownDates() {
-    return (state.data && state.data.dates && state.data.dates.length) ? state.data.dates : (state.dates || []);
+    return T.calendarDates(state.dates, todayIso(), state.date);
   }
   function paintLoading() {
     var panel = $('panel-today');
@@ -564,14 +559,13 @@
   function paintSteps() {
     var node = $('today-steps');
     if (!node || !T.stepsDisplay) return;
-    var data = state.data;
-    if (!data || !data.date) {
-      node.hidden = true;
-      node.removeAttribute('data-sig');
-      return;
-    }
-    var view = T.stepsDisplay(data.steps, data.date);
-    var sig = data.date + '|' + (view.synced ? view.countText : '-') + '|' + view.meta;
+    var date = state.date;
+    if (!date) return;
+    var data = state.data && state.data.date === date ? state.data : null;
+    var pending = state.loading && !data;
+    var view = T.stepsDisplay(data && data.steps, date);
+    var empty = pending ? '讀取中…' : '尚未同步';
+    var sig = date + '|' + (view.synced ? view.countText : empty) + '|' + view.meta;
     if (!node.hidden && node.getAttribute('data-sig') === sig) return;
     var prev = node.getAttribute('data-sig');
     node.hidden = false;
@@ -585,13 +579,12 @@
     var pctNum = $('today-steps-pct-num');
     var pctHint = $('today-steps-pct-hint');
     var fill = $('today-steps-fill');
-    if (countEl) countEl.textContent = view.synced ? view.countText : '尚未同步';
+    if (countEl) countEl.textContent = view.synced ? view.countText : empty;
     if (metaEl) metaEl.textContent = view.synced ? view.meta : '';
     if (pctNum) pctNum.textContent = view.synced ? view.percentText : '';
     if (pctHint) pctHint.textContent = view.synced ? view.goalHint : '';
     if (live) {
-      var day = shortDate(data.date);
-      live.textContent = view.synced ? (day + '，' + view.status) : (day + '，走路步數尚未同步');
+      live.textContent = shortDate(date) + '，' + (view.synced ? view.status : '走路步數' + empty);
     }
     if (view.synced) showStepsGoal(goal, fill, view.ratio);
     else hideStepsGoal(goal, fill);

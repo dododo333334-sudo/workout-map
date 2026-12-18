@@ -314,6 +314,21 @@ assert.deepStrictEqual(T.mergeMenuLogged(serverRows, null, [{ op: 'log', id: 'b'
   trustServer: true, tombstones: [{ id: 'b' }]
 }).map(r => r.id + r.reps), ['a8', 'b9'], '同一 id 又記上去就不要被撤銷紀錄拿掉');
 
+// 沒有菜單的今天和中間的日期都能選；課表標籤仍只顯示在訓練日。
+const daily = T.calendarDates([
+  { date: '2027-01-04', day: 'Day A' }, { date: '2026-12-30', day: 'Day C' },
+  { date: '2026-12-99', day: 'Invalid' }
+], '2027-01-01', '2027-01-01');
+assert.deepStrictEqual(daily.map(d => d.date), [
+  '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31',
+  '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04'
+]);
+assert.deepStrictEqual(daily.filter(d => d.day), [
+  { date: '2026-12-30', day: 'Day C' }, { date: '2027-01-04', day: 'Day A' }
+]);
+assert.strictEqual(T.calendarDates([], '2027-01-01').length, 7);
+assert.strictEqual(T.calendarDates([], '2027-01-01', '2026-12-27')[0].date, '2026-12-27');
+
 const seen = [];
 T.mapPool([1, 2, 3, 4], 2, function (n) {
   seen.push(n);

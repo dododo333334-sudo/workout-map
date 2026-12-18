@@ -454,6 +454,27 @@
     return { from: from, to: to, dates: dates };
   }
 
+  // 日期欄不只列課表：補上中間的休息日，沒排課也至少能看今天所在的一週。
+  function calendarDates(menuDates, today, selected) {
+    var labels = Object.create(null);
+    var week = prefetchWindow(today, 0);
+    var anchors = [week.from, week.to, selected];
+    function valid(iso) {
+      return typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) && shiftIso_(iso, 0) === iso;
+    }
+    (menuDates || []).forEach(function (entry) {
+      if (!entry || !valid(entry.date)) return;
+      labels[entry.date] = entry.day || '';
+      anchors.push(entry.date);
+    });
+    anchors = anchors.filter(valid).sort();
+    var dates = [];
+    for (var cursor = anchors[0], end = anchors[anchors.length - 1]; cursor && cursor <= end; cursor = shiftIso_(cursor, 1)) {
+      dates.push({ date: cursor, day: labels[cursor] || '' });
+      if (cursor === end) break;
+    }
+    return dates;
+  }
   // 舊後端不認得 menuRange：有的回「不認得的動作」，更舊的會把不明 action 當成一份菜單。
   function menuRangeUnsupported(data, errMessage) {
     if (errMessage) {
@@ -558,7 +579,7 @@
     setRecords: setRecords, coachLabel: coachLabel,
     assignOrder: assignOrder, sessionSummary: sessionSummary, summaryLine: summaryLine,
     alarmPending: alarmPending, ringDash: ringDash,
-    prefetchWindow: prefetchWindow, menuRangeUnsupported: menuRangeUnsupported,
+    prefetchWindow: prefetchWindow, calendarDates: calendarDates, menuRangeUnsupported: menuRangeUnsupported,
     mergeMenuLogged: mergeMenuLogged, mapPool: mapPool
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
