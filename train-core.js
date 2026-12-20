@@ -63,6 +63,14 @@
     return ALIAS_BY_KEY[nameKey(text)] || text;
   }
 
+  // 依實際做的動作決定休息時間，未分類的動作沿用菜單秒數。
+  function restSeconds(name, day, plannedRest) {
+    if (/^(?:day\s*)?a$/i.test(String(day || '').trim()) && name === '坐姿器械胸推（掛槓片）') return 165;
+    if (/腿推|划船|下拉|上斜胸推|上胸推|肩推/.test(name) || name === 'Newtech M-Torture 2-way row（掛槓片）') return 120;
+    if (/側平舉|三頭|二頭|飛鳥|腿彎舉|腿伸屈|腿伸展|髖外展|髖內收|捲腹|提踵/.test(name)) return 75;
+    return plannedRest > 0 ? plannedRest : DEFAULTS.rest;
+  }
+
   // 佇列一筆 id 只留最新一次的操作（記錄後又改、又撤銷，只送最後狀態）。
   function queueAdd(queue, op) {
     return queue.filter(function (q) { return q.id !== op.id; }).concat([op]);
@@ -146,6 +154,7 @@
         unit: r.unit, perSide: r.perSide, note: '', extra: [], day: r.day, added: true });
     });
     cards.forEach(function (c) {
+      c.rest = restSeconds(c.name, c.day, c.rest);
       if (unit[c.key]) c.unitEdit = unit[c.key];
       if (side[c.key] != null) c.perSideEdit = side[c.key];
     });

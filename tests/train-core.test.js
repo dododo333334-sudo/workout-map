@@ -44,7 +44,20 @@ assert.deepStrictEqual(T.setRecords(logged, [del], '2026-12-09'), { '腿推機|1
 // 預設值集中：新增動作 3 組、休息 90 秒
 assert.deepStrictEqual(T.DEFAULTS, { rest: 90, sets: 3, unit: 'lb' });
 assert.strictEqual(T.buildCards([], { added: [{ key: 'x1', name: '器械捲腹' }] }, [])[0].sets, 3);
-assert.strictEqual(T.buildCards([], { added: [{ key: 'x1', name: '器械捲腹' }] }, [])[0].rest, 90);
+assert.strictEqual(T.buildCards([], { added: [{ key: 'x1', name: '器械捲腹' }] }, [])[0].rest, 75);
+
+// 指定動作的秒數優先於舊菜單，換動作則依實際做的機器。
+const restMenu = [
+  { exercise: '坐姿器械胸推', day: 'Day A', rest: 90 },
+  { exercise: '坐姿器械胸推', day: 'B', rest: 110 },
+  { exercise: '器械斜躺肩推（插銷）', day: 'Day C', rest: 90 },
+  { exercise: '器械坐姿上胸推（掛槓片）', day: 'Day B', rest: 90 },
+  { exercise: '器械側平舉', day: 'Day A', rest: 120 },
+  { exercise: '自訂動作', day: 'Day C' }
+];
+assert.deepStrictEqual(T.buildCards(restMenu).map(c => c.rest), [165, 110, 120, 120, 75, 90]);
+assert.strictEqual(T.buildCards(restMenu, { rename: { m0: 'Cable 三頭下壓' } })[0].rest, 75);
+assert.strictEqual(T.buildCards([], {}, [{ exercise: 'Newtech M-Torture 2-way row（掛槓片）' }])[0].rest, 120);
 
 // 上次成績：從 log.js 找，熱身組不算
 const log = [
