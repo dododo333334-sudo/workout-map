@@ -90,6 +90,20 @@
   function buildFigure(svg, regions, decor, lines, label) {
     svg.setAttribute('viewBox', '22 2 156 434');
     svg.setAttribute('role', 'group');
+    // 補足肌肉周圍的空白觸控區，實際點到另一塊肌肉時仍以該肌肉為準。
+    svg.addEventListener('click', function (event) {
+      if (event.target.closest('[data-muscle]')) return;
+      var nearest;
+      var distance = 22;
+      svg.querySelectorAll('.muscle').forEach(function (path) {
+        var box = path.getBoundingClientRect();
+        var dx = event.clientX - box.left - box.width / 2;
+        var dy = event.clientY - box.top - box.height / 2;
+        var offset = Math.hypot(dx, dy);
+        if (offset < distance) { nearest = path; distance = offset; }
+      });
+      if (nearest) nearest.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     svg.setAttribute('aria-label', label + '肌群圖');
     var halves = [el('g', {}), el('g', { transform: 'translate(200,0) scale(-1,1)' })];
     halves.forEach(function (g) {
@@ -141,7 +155,7 @@
       p.classList.toggle('picked', p.getAttribute('data-muscle') === state.muscle);
     });
 
-    $('#view-mode').textContent = state.ex >= 0 ? '目前只顯示：' + day.exercises[state.ex].name : '目前顯示：' + day.tab + ' 全部動作';
+    $('#view-mode').textContent = state.ex >= 0 ? '目前只顯示：' + day.exercises[state.ex].name : day.tab + ' 全部動作';
     $('#show-all').hidden = state.ex < 0;
 
     var list = $('#exercises');

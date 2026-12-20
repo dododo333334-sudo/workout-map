@@ -3,20 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#F6F4F1">
 <title>每週訓練肌群圖</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <main class="wrap">
-  <header>
-    <h1>每週訓練肌群圖</h1>
+  <header class="app-header">
+    <h1 id="page-title">今日訓練</h1>
+    <button type="button" id="today-sync" class="today-sync">讀取中…</button>
   </header>
 
   <div class="sticky-bar">
     <nav class="view-switch" role="tablist" aria-label="選擇頁面">
-      <button type="button" class="view-tab" id="view-today" role="tab" aria-selected="true" aria-controls="panel-today">今日訓練</button>
-      <button type="button" class="view-tab" id="view-map" role="tab" aria-selected="false" aria-controls="panel-map">肌群圖</button>
+      <button type="button" class="view-tab" id="view-today" role="tab" aria-selected="true" aria-controls="panel-today"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h8M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 10 2 2 5-5"/></svg>今日訓練</button>
+      <button type="button" class="view-tab" id="view-map" role="tab" aria-selected="false" aria-controls="panel-map"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7v10m12-10v10M3 9v6m18-6v6M6 12h12"/></svg>肌群圖</button>
     </nav>
   </div>
 
@@ -38,7 +39,7 @@
       <span id="today-error-text"></span>
       <button type="button" id="today-retry" class="today-retry">重試</button>
     </div>
-    <button type="button" id="today-sync" class="today-sync"></button>
+    <div class="today-summary">
     <div id="today-steps" class="today-steps" role="status" aria-live="polite" aria-atomic="true" hidden>
       <span class="today-steps-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
@@ -66,6 +67,12 @@
         </span>
       </span>
       <span class="today-steps-live" id="today-steps-live"></span>
+      <button type="button" id="steps-sync" hidden>同步步數</button>
+    </div>
+    <div class="today-progress" role="status">
+      <span>完成動作</span>
+      <strong id="today-progress">—</strong>
+    </div>
     </div>
     <div id="today-loading" class="today-loading" hidden role="status" aria-live="polite">
       <span class="today-spin" aria-hidden="true"></span>
@@ -75,11 +82,12 @@
     </div>
     <ol id="today-list" class="today-list"></ol>
     <button type="button" id="today-add-ex" class="tx-add today-add-ex" hidden>＋ 加一個動作</button>
-    <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」；今天不想做的動作按「跳過」就可以拿掉，只影響這個畫面，不會動菜單和已記的組數，復原或重新整理就會回來。多按了一組，點那組右邊的 ✕，再點一次「確定」就會刪掉，已經存進試算表的也會一起刪，後面的組數會自動往前補。</p>
+    <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」；今天不想做的動作按「跳過」就可以拿掉，只影響這個畫面，不會動菜單和已記的組數，復原或重新整理就會回來。點 ✕ 刪除一組，必要時可在 5 秒內復原。</p>
   </div>
   <div id="panel-map" role="tabpanel" aria-labelledby="view-map" hidden>
     <nav id="tabs" class="tabs" role="tablist" aria-label="選擇訓練日"></nav>
     <p id="day-title" class="day-title"></p>
+    <p class="map-hint">點肌肉看容量變化</p>
     <p id="day-note" class="note" hidden></p>
 
     <section class="layout">
@@ -98,7 +106,7 @@
 
       <div class="list-card">
         <div class="list-head">
-          <p id="view-mode" class="view-mode"></p>
+          <h2 id="view-mode" class="view-mode"></h2>
           <button id="show-all" type="button" class="show-all" hidden>顯示全部</button>
         </div>
         <ul id="exercises" class="exercises"></ul>
