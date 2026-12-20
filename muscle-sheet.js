@@ -216,15 +216,26 @@
     return (window.__REGION_NAMES && window.__REGION_NAMES[region]) || region;
   }
 
+  var returnFocus = null;
+
   function showSheet() {
+    returnFocus = document.activeElement;
+    history.pushState({ workoutSheet: true }, '', location.href);
     $('sheet').hidden = false;
     document.documentElement.classList.add('sheet-open');
     $('sheet-close').focus();
   }
   function closeSheet() {
+    if (history.state && history.state.workoutSheet) { history.back(); return; }
+    hideSheet();
+  }
+
+  function hideSheet() {
+    if ($('sheet').hidden) return;
     $('sheet').hidden = true;
     document.documentElement.classList.remove('sheet-open');
     sheetState.machine = null;
+    if (returnFocus && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
   }
 
   function openMuscle(region) {
@@ -279,6 +290,7 @@
 
   function renderMuscle() {
     var region = sheetState.region;
+    $('sheet').classList.remove('is-detail');
     $('sheet-back').hidden = true;
     $('sheet-title').textContent = regionName(region);
     $('sheet-sub').textContent = '點動作看容量（重量 × 次數 × 組數）變化';
@@ -347,38 +359,43 @@
     var lo = Math.max(0, Math.floor((min - step * 0.6) / step) * step);
     var hi = Math.ceil((max + step * 0.6) / step) * step;
     if (hi <= lo) hi = lo + step;
-    var x = function (i) { return entries.length === 1 ? L + iw / 2 : L + (iw * i) / (entries.length - 1); };
+    var first = Date.parse(entries[0].date);
+    var span = Date.parse(entries[entries.length - 1].date) - first;
+    var x = function (i) { return span > 0 ? L + iw * (Date.parse(entries[i].date) - first) / span : L + iw / 2; };
     var y = function (v) { return T + ih - ((v - lo) / (hi - lo)) * ih; };
 
-    var out = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' +
-      machine.name.replace(/"/g, '') + '容量折線圖，單位' + machine.unitLabel + '">'];
-    out.push('<text x="' + L + '" y="20" font-size="19" fill="#646b75">容量（' + machine.unitLabel + '）</text>');
-    for (var v = lo; v <= hi + step / 2; v += step) {
+    var out = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img">'];
+    out.push('<text x="' + L + '" y="20" font-size="19" fill="#6B645E">容量（' + machine.unitLabel + '）</text>');
+    for (var tick = 0; tick < 4; tick++) {
+      var v = lo + (hi - lo) * tick / 3;
       var yy = y(v).toFixed(1);
       out.push('<line x1="' + L + '" y1="' + yy + '" x2="' + (W - R) + '" y2="' + yy + '" stroke="#e3e6ea" stroke-width="1"/>');
-      out.push('<text x="' + (L - 8) + '" y="' + yy + '" font-size="19" fill="#646b75" text-anchor="end" dominant-baseline="middle">' + fmt(v) + '</text>');
+      out.push('<text x="' + (L - 8) + '" y="' + yy + '" font-size="19" fill="#6B645E" text-anchor="end" dominant-baseline="middle">' + fmt(v) + '</text>');
     }
     if (entries.length > 1) {
       var pts = entries.map(function (e, i) { return x(i).toFixed(1) + ',' + y(e.volume).toFixed(1); }).join(' ');
       out.push('<polygon points="' + x(0).toFixed(1) + ',' + (T + ih) + ' ' + pts + ' ' +
-        x(entries.length - 1).toFixed(1) + ',' + (T + ih) + '" fill="rgba(179,38,30,.08)"/>');
-      out.push('<polyline points="' + pts + '" fill="none" stroke="#b3261e" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>');
+        x(entries.length - 1).toFixed(1) + ',' + (T + ih) + '" fill="rgba(168,40,30,.08)"/>');
+      out.push('<polyline points="' + pts + '" fill="none" stroke="#A8281E" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>');
     }
-    var labelEvery = Math.ceil(entries.length / 8);
+    var lastLabelX = -Infinity;
     var maxIdx = values.indexOf(max);
     entries.forEach(function (e, i) {
       var cx = x(i), cy = y(e.volume);
       var last = i === entries.length - 1;
       out.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + (last ? 7 : 5) +
-        '" fill="' + (last ? '#b3261e' : '#fff') + '" stroke="#b3261e" stroke-width="3"><title>' +
+        '" fill="' + (last ? '#A8281E' : '#fff') + '" stroke="#A8281E" stroke-width="3"><title>' +
         fullDate(e.date) + ' 容量 ' + fmt(e.volume) + ' ' + machine.unitLabel + '</title></circle>');
-      if (entries.length <= 7 || last || i === maxIdx) {
+      if (last || i === maxIdx) {
         var anchor = cx < L + 40 ? 'start' : cx > W - R - 40 ? 'end' : 'middle';
-        out.push('<text x="' + cx.toFixed(1) + '" y="' + (cy - 14).toFixed(1) + '" font-size="19" font-weight="700" fill="#1f2328" text-anchor="' + anchor + '">' + fmt(e.volume) + '</text>');
+        var nearLatest = !last && x(entries.length - 1) - cx < 80 && Math.abs(y(entries[entries.length - 1].volume) - cy) < 24;
+        var labelY = nearLatest ? cy + 27 : cy - 14;
+        out.push('<text x="' + cx.toFixed(1) + '" y="' + labelY.toFixed(1) + '" font-size="19" font-weight="700" fill="#1f2328" text-anchor="' + anchor + '">' + fmt(e.volume) + '</text>');
       }
-      if (i % labelEvery === 0 || last) {
+      if (i === 0 || last || (cx - lastLabelX > 85 && x(entries.length - 1) - cx > 85)) {
+        lastLabelX = cx;
         var anchor2 = cx < L + 30 ? 'start' : cx > W - R - 30 ? 'end' : 'middle';
-        out.push('<text x="' + cx.toFixed(1) + '" y="' + (H - 12) + '" font-size="19" fill="#646b75" text-anchor="' + anchor2 + '">' + shortDate(e.date) + '</text>');
+        out.push('<text x="' + cx.toFixed(1) + '" y="' + (H - 12) + '" font-size="19" fill="#6B645E" text-anchor="' + anchor2 + '">' + shortDate(e.date) + '</text>');
       }
     });
     out.push('</svg>');
@@ -389,6 +406,7 @@
     var machine = machineIndex()[sheetState.machine];
     if (!machine) { renderMuscle(); return; }
     var back = $('sheet-back');
+    $('sheet').classList.add('is-detail');
     back.hidden = false;
     back.textContent = '‹ ' + regionName(sheetState.region).split('（')[0];
     $('sheet-title').textContent = machine.name;
@@ -412,23 +430,44 @@
     if (prev && prev.volume > 0) {
       var pct = Math.round(((latest.volume - prev.volume) / prev.volume) * 100);
       delta = shortDate(latest.date) + ' · 較上次 ' + (pct > 0 ? '+' : '') + pct + '%';
-      if (pct > 0) deltaClass = 'up';
+      if (pct !== 0) {
+        deltaClass = pct > 0 ? 'up' : 'down';
+        delta = (pct > 0 ? '▲ ' : '▼ ') + delta;
+      }
     } else {
       delta = shortDate(latest.date);
     }
     stat('最近一次', fmt(latest.volume) + ' ' + machine.unitLabel, delta, deltaClass);
-    stat('最高', fmt(machine.maxVolume) + ' ' + machine.unitLabel, '');
+    var peak = machine.entries.find(function (entry) { return entry.volume === machine.maxVolume; });
+    stat('最高', fmt(machine.maxVolume) + ' ' + machine.unitLabel, peak ? shortDate(peak.date) : '');
     stat('紀錄次數', machine.entries.length + ' 次', '');
     body.appendChild(stats);
 
     var card = el('div', 'chart-card');
     card.innerHTML = chartSvg(machine);
+    var svg = card.querySelector('svg');
+    svg.setAttribute('aria-label', machine.name + '容量折線圖，最近一次 ' + fmt(latest.volume) +
+      '，最高 ' + fmt(machine.maxVolume) + '，單位 ' + machine.unitLabel);
+    var selection = el('p', 'chart-selection', '點圖表查看該次容量');
+    selection.setAttribute('role', 'status');
+    svg.addEventListener('click', function (event) {
+      var closest = Infinity;
+      svg.querySelectorAll('circle').forEach(function (point, index) {
+        var rect = point.getBoundingClientRect();
+        var distance = Math.hypot(event.clientX - rect.x - rect.width / 2, event.clientY - rect.y - rect.height / 2);
+        if (distance >= closest) return;
+        closest = distance;
+        var entry = machine.entries[index];
+        selection.textContent = fullDate(entry.date) + ' · ' + fmt(entry.volume) + ' ' + machine.unitLabel;
+      });
+    });
+    card.appendChild(selection);
     body.appendChild(card);
     if (machine.entries.length === 1) {
       body.appendChild(el('p', 'chart-note', '目前只有一次紀錄，再練一次就會連成折線。'));
     }
     var note = '逐組把重量 × 次數加總，熱身組不計。';
-    if (machine.perSide) note += '單邊重量以兩邊合計。';
+    note += '單邊重量以兩邊合計。';
     if (machine.mixedUnits) note += '這台混用過磅和公斤，圖上全部換算成公斤。';
     body.appendChild(el('p', 'chart-note', note));
 
@@ -456,22 +495,12 @@
     $('panel-map').hidden = showToday;
     $('view-today').setAttribute('aria-selected', showToday ? 'true' : 'false');
     $('view-map').setAttribute('aria-selected', showToday ? 'false' : 'true');
+    $('page-title').textContent = showToday ? '今日訓練' : '肌群圖';
+    $('today-sync').hidden = !showToday;
     document.title = showToday ? '今日訓練 · 健身訓練' : '肌群圖 · 健身訓練';
     if (window.WMToday) {
       if (showToday) window.WMToday.show();
       else window.WMToday.hide();
-    }
-  }
-  // 開啟連結一律先進今日訓練：網址帶 #map（上次停在肌群圖、舊連結）也先換成 #today，
-  // 之後在頁面裡點「肌群圖」照常切換，不受影響。
-  function forceTodayOnLoad() {
-    if (location.hash === '#today') return;
-    try {
-      history.replaceState(null, '', '#today');
-    } catch (err) {
-      ignoreHashPaint = true;
-      location.hash = 'today';
-      window.setTimeout(function () { ignoreHashPaint = false; }, 50);
     }
   }
   function navigate(hash) {
@@ -491,11 +520,27 @@
     window.addEventListener('hashchange', function () {
       if (!ignoreHashPaint) paint();
     });
+    window.addEventListener('popstate', function () {
+      if (!history.state || !history.state.workoutSheet) hideSheet();
+    });
+    var head = document.querySelector('.sheet-head');
+    var startY = null;
+    head.addEventListener('pointerdown', function (event) {
+      if (event.target.closest('button')) return;
+      startY = event.clientY;
+      head.setPointerCapture(event.pointerId);
+    });
+    head.addEventListener('pointerup', function (event) {
+      if (startY !== null && event.clientY - startY > 64) closeSheet();
+      startY = null;
+    });
+    head.addEventListener('pointercancel', function () { startY = null; });
     $('sheet-close').addEventListener('click', closeSheet);
     $('sheet-back').addEventListener('click', function () {
       sheetState.machine = null;
       renderMuscle();
       $('sheet-body').scrollTop = 0;
+      $('sheet-close').focus();
     });
     $('sheet').addEventListener('click', function (e) {
       if (e.target === $('sheet')) closeSheet();
@@ -518,7 +563,7 @@
       if (sheetState.machine) renderChart();
       else if (sheetState.region) renderMuscle();
     });
-    forceTodayOnLoad();
+    if (history.state && history.state.workoutSheet) history.replaceState(null, '', location.href);
     paint();
   }
 
