@@ -21,6 +21,7 @@
   var scheduledEnd = 0;
   var alertOnVisible = false;
   var flashTimer = null;
+  var initialRecords = null;
   var flushing = false;
   var syncFailed = false;
   var openCard = null;
@@ -131,14 +132,14 @@
     inflightOps = pending.slice();
     paintSync();
     var sent = false;
-    return postOps(pending).then(function () {
-      sent = true;
-      writeJson(KEY_QUEUE, T.queueDrop(queue(), pending));
-      inflightOps = inflightOps.filter(function (op) {
-        return !pending.some(function (s) { return s.id === op.id && s.v === op.v; });
-      });
-      loadRecords();
+    return postOps(pending).then(function (response) {
+      var acknowledged = T.acknowledgedOps(pending, response.done);
+      sent = acknowledged.length === pending.length;
+      syncFailed = !sent;
+      writeJson(KEY_QUEUE, T.queueDrop(queue(), acknowledged));
+      if (acknowledged.length) loadRecords();
     }, function () { syncFailed = true; }).then(function () {
+      inflightOps = [];
       flushing = false;
       paintSync();
       // 送出途中又排了新的（例如刪一組、後面的組號往前移），接著送，不要等 30 秒後的重送。
@@ -157,14 +158,14 @@
   }
 
   /* ---------- 資料 ---------- */
-  function storedWriteRev() {
+  function restoreCacheCounters() {
     var cache = readJson(KEY_CACHE, {});
-    var max = 0;
-    Object.keys(cache).forEach(function (k) {
-      var rev = cache[k] && cache[k].localRev || 0;
-      if (rev > max) max = rev;
+    Object.keys(cache).forEach(function (date) {
+      var entry = cache[date];
+      if (!entry) return;
+      writeRev = Math.max(writeRev, entry.localRev || 0);
+      netSeq = Math.max(netSeq, entry.acceptedSeq || 0);
     });
-    return max;
   }
   function fetchGuard() {
     var byDate = {};
@@ -239,7 +240,17 @@
     if (state.data && state.data.dates) state.dates = state.data.dates;
     render();
     var guard = fetchGuard();
+    var recordsOnOpen = initialRecords;
+    initialRecords = null;
     return getJson({ action: 'menu', today: today, date: requested }).then(function (data) {
+      if (!recordsOnOpen || data.date !== requested || (data.logged || []).length) return data;
+      // 剛開啟時若菜單沒帶回完成紀錄，用同期讀到的試算表紀錄補上同一天的組數。
+      return recordsOnOpen.then(function (records) {
+        if (!records) return data;
+        var logged = records.filter(function (record) { return record.date === requested; });
+        return Object.assign({}, data, { logged: logged });
+      });
+    }).then(function (data) {
       if (data.date !== requested) {
         if (seq === loadSeq) state.error = '回傳的日期不符';
         return;
@@ -282,7 +293,7 @@
       var menus = data.menus || {};
       Object.keys(menus).forEach(function (d) {
         var entry = menus[d];
-        if (entry && entry.date) acceptFetched(entry, guard);
+        if (entry && entry.date && entry.date !== state.date) acceptFetched(entry, guard);
       });
     }, function (err) {
       if (T.menuRangeUnsupported(null, err && err.message)) return prefetchDates(span.dates, guard);
@@ -291,7 +302,7 @@
   function prefetchDates(dates, guard) {
     return T.mapPool(dates, 2, function (d) {
       return getJson({ action: 'menu', date: d, today: todayIso() }).then(function (data) {
-        acceptFetched(data, guard);
+        if (data.date !== state.date) acceptFetched(data, guard);
       }, function () {});
     });
   }
@@ -720,7 +731,8 @@
     var heading = make('div', 'tx-heading');
     heading.appendChild(title);
     var badges = make('div', 'tx-badges');
-    badges.appendChild(make('span', 'tx-meta', card.added ? '自己加的' : card.sets + ' 組 × ' + (card.reps || '?')));
+    var goal = card.sets + ' 組' + (card.reps ? ' × ' + card.reps : '');
+    badges.appendChild(make('span', 'tx-meta', card.added && !card.replaced ? '自己加的' : goal));
     badges.appendChild(make('span', 'tx-meta tx-rest-meta', '休息 ' + card.rest + ' 秒'));
     heading.appendChild(badges);
     head.appendChild(heading);
@@ -742,6 +754,8 @@
     var info = (card.extra || []).map(function (x) { return x.name + ' ' + x.value; });
     if (info.length) entry.appendChild(make('p', 'tx-info', info.join(' · ')));
     if (last) node.appendChild(make('p', 'tx-last', '上次 ' + shortDate(last.date) + '：' + T.formatLast(last)));
+
+    else if (card.replaced && !coach) node.appendChild(make('p', 'tx-last', '此動作尚無建議值或上次紀錄'));
 
     // 單位（kg / lb 滑塊）、每邊、換動作
     var tools = make('div', 'tx-tools');
@@ -778,7 +792,12 @@
     swap.type = 'button';
     swap.addEventListener('click', function () {
       openPicker('換成哪個動作？', '', function (name) {
-        var e = readEdits(); e.rename[card.key] = name; saveEdits(e);
+        if (T.canonicalName(name) === card.name) { swap.focus(); return; }
+        var e = readEdits();
+        e.rename[card.key] = name;
+        delete e.unit[card.key];
+        delete e.perSide[card.key];
+        saveEdits(e);
         rerenderCard(card.key);
         toast('已換成「' + name + '」');
       }, { name: card.name, planned: card.planned });
@@ -1692,10 +1711,12 @@
     window.dispatchEvent(new Event('wm:sheet-log'));
   }
   function loadRecords() {
-    getJson({ action: 'records' }).then(function (data) {
+    return getJson({ action: 'records' }).then(function (data) {
+      if (!Array.isArray(data.records)) return null;
       writeJson(KEY_RECORDS, data.records);
       publishRecords(data.records);
-    }, function () {});
+      return data.records;
+    }, function () { return null; });
   }
 
   /* ---------- 進出分頁 ---------- */
@@ -1715,9 +1736,9 @@
 
   function init() {
     if (!$('panel-today') || !T) return;
-    writeRev = storedWriteRev();
+    restoreCacheCounters();
     publishRecords(readJson(KEY_RECORDS, []));
-    loadRecords();
+    initialRecords = loadRecords();
     $('today-prev').addEventListener('click', function () { step(-1); });
     $('today-next').addEventListener('click', function () { step(1); });
     $('today-pick').addEventListener('change', function (e) { load(e.target.value); });

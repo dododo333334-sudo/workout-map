@@ -30,6 +30,13 @@ const sent = q.slice();
 q = T.queueAdd(q, { id: 'b', op: 'log', v: 4 });
 assert.deepStrictEqual(T.queueDrop(q, sent).map(x => x.id + x.v), ['b4']);
 
+// 整批回應成功也只移除逐筆確認的寫入，失敗或沒有確認的留在離線佇列。
+const batch = [{ id: 'ok', op: 'log', v: 1 }, { id: 'failed', op: 'delete', v: 2 }, { id: 'missing', op: 'log', v: 3 }];
+const acknowledged = T.acknowledgedOps(batch, [{ id: 'ok', op: 'log' }, { id: 'failed', error: '寫入失敗' }]);
+assert.deepStrictEqual(T.queueDrop(batch, acknowledged), batch.slice(1));
+assert.deepStrictEqual(T.acknowledgedOps(batch, [{ id: 'ok', op: 'delete' }]), []);
+assert.deepStrictEqual(T.acknowledgedOps(batch), []);
+
 // 伺服器紀錄 + 離線佇列 = 每一組目前的狀態
 const logged = [{ exercise: '腿推機', set: 1, id: 's1', weight: 270, unit: 'lb', reps: 10 }];
 const day = '2026-12-08';
@@ -94,6 +101,15 @@ const cards = T.buildCards(items, { rename: { m0: '寬握 Cable 下拉' }, unit:
 assert.deepStrictEqual(cards.map(c => c.name), ['寬握 Cable 下拉', '腿推機', '器械捲腹', '划船（公斤機）']);
 assert.strictEqual(cards[0].planned, '滑輪下拉（橫握把）');
 assert.strictEqual(cards[0].weight, null);
+assert.strictEqual(cards[0].reps, '');
+assert.strictEqual(T.coachLabel(cards[0]), '');
+const replacementLast = { sets: [{ weight: 44, reps: 12, unit: 'kg' }, { weight: 42, reps: 11, unit: 'kg' }] };
+assert.deepStrictEqual(T.prefill(cards[0], replacementLast, 2), { weight: 42, reps: 11 });
+assert.deepStrictEqual(T.prefill(cards[0], null, 1), { weight: '', reps: '' });
+const [recommended] = T.buildCards(items, { rename: { m0: '腿推機' } });
+assert.deepStrictEqual(T.prefill(recommended, replacementLast, 1), { weight: 270, reps: 8 });
+const [partial] = T.buildCards([items[0], { ...items[1], weight: null }], { rename: { m0: '腿推機' } });
+assert.deepStrictEqual(T.prefill(partial, replacementLast, 1), { weight: 44, reps: 8 });
 assert.deepStrictEqual(T.loadSetup(cards[0], { sets: [{ unit: 'lb', perSide: false }] }), { unit: 'lb', perSide: false });
 assert.deepStrictEqual(T.loadSetup(cards[1], null), { unit: 'kg', perSide: false }, '手動切的單位優先');
 assert.deepStrictEqual(T.loadSetup({ unit: '', perSide: null }, { sets: [{ unit: 'lb', perSide: true }] }), { unit: 'lb', perSide: true }, '菜單空白用上次');

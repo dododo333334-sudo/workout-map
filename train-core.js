@@ -83,6 +83,15 @@
     });
   }
 
+  // 後端即使整批回應 success，每一筆操作仍可能失敗。
+  function acknowledgedOps(sent, outcomes) {
+    var confirmed = new Map();
+    (Array.isArray(outcomes) ? outcomes : []).forEach(function (outcome) {
+      if (outcome && !outcome.error) confirmed.set(String(outcome.id), outcome.op);
+    });
+    return sent.filter(function (op) { return confirmed.get(String(op.id)) === op.op; });
+  }
+
   // 從 log.js 的 TRAINING_LOG 找某台機器在 beforeDate 之前最近一次的每一組。
   function lastFromLog(log, name, beforeDate) {
     var best = null;
@@ -130,20 +139,39 @@
   function buildCards(items, edits, logged) {
     edits = edits || {};
     var rename = edits.rename || {}, unit = edits.unit || {}, side = edits.perSide || {};
-    var cards = (items || []).map(function (it, i) {
+    var menu = items || [];
+    var recommendations = new Map();
+    menu.forEach(function (item) {
+      var name = canonicalName(item.exercise);
+      if (!recommendations.has(name)) recommendations.set(name, item);
+    });
+    function replacementDefaults(card) {
+      var target = recommendations.get(card.name);
+      var hasWeight = target && target.weight != null && target.weight !== '';
+      return Object.assign(card, {
+        weight: hasWeight ? target.weight : null,
+        unit: hasWeight ? target.unit || '' : '',
+        perSide: hasWeight ? target.perSide : null,
+        reps: target ? target.reps || '' : '',
+        note: target ? target.note || '' : '',
+        extra: target ? target.extra || [] : [],
+        replaced: true
+      });
+    }
+    var cards = menu.map(function (it, i) {
       var key = 'm' + i;
       var planned = canonicalName(it.exercise);
       var renamed = rename[key] ? canonicalName(rename[key]) : '';
-      // 臨時換了機器：菜單的建議重量、單位、每邊是給原本那台的，改用新機器上次的
-      if (renamed && renamed !== planned) it = Object.assign({}, it, { weight: null, unit: '', perSide: null });
-      return {
+      var card = {
         key: key, planned: planned, name: renamed || planned, sets: it.sets, reps: it.reps, rest: it.rest,
         weight: it.weight, unit: it.unit || '', perSide: it.perSide, note: it.note, extra: it.extra || [], day: it.day
       };
+      return renamed && renamed !== planned ? replacementDefaults(card) : card;
     });
     (edits.added || []).forEach(function (a) {
-      cards.push({ key: a.key, planned: '', name: canonicalName(rename[a.key] || a.name), sets: DEFAULTS.sets, reps: '', rest: DEFAULTS.rest, weight: null,
-        unit: '', perSide: null, note: '', extra: [], day: a.day || '', added: true });
+      var card = { key: a.key, planned: '', name: canonicalName(rename[a.key] || a.name), sets: DEFAULTS.sets, reps: '', rest: DEFAULTS.rest, weight: null,
+        unit: '', perSide: null, note: '', extra: [], day: a.day || '', added: true };
+      cards.push(card.name === canonicalName(a.name) ? card : replacementDefaults(card));
     });
     var names = cards.map(function (c) { return c.name; });
     (logged || []).forEach(function (r) {
@@ -282,7 +310,8 @@
 
   // 橘色標籤上的教練處方。重量、單位、每邊用菜單上的，不用 Adam 臨時切的單位。
   function coachLabel(card) {
-    if (!card || card.added) return '';
+    if (!card || card.added && !card.replaced) return '';
+    if (card.replaced && card.weight == null && !card.reps) return '';
     var bits = [];
     if (card.weight != null && card.weight !== '') {
       bits.push(String(card.weight) + (card.unit ? ' ' + card.unit : '') + (card.perSide ? ' 每邊' : ''));
@@ -581,7 +610,7 @@
     DEFAULTS: DEFAULTS, INPUT_LIMITS: INPUT_LIMITS,
     remainingMs: remainingMs, shiftEnd: shiftEnd, clockText: clockText, firstNumber: firstNumber,
     canonicalName: canonicalName,
-    queueAdd: queueAdd, queueDrop: queueDrop, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,
+    queueAdd: queueAdd, queueDrop: queueDrop, acknowledgedOps: acknowledgedOps, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,
     loadSetup: loadSetup, buildCards: buildCards, prefill: prefill,
     formatLast: formatLast, STEPS_GOAL: STEPS_GOAL, stepsDisplay: stepsDisplay, dayCode: dayCode, recordsToSessions: recordsToSessions,
     sanitizeWeight: sanitizeWeight, sanitizeReps: sanitizeReps, parseSetInput: parseSetInput,
