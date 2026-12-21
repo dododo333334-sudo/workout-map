@@ -365,18 +365,18 @@
     var y = function (v) { return T + ih - ((v - lo) / (hi - lo)) * ih; };
 
     var out = ['<svg viewBox="0 0 ' + W + ' ' + H + '" role="img">'];
-    out.push('<text x="' + L + '" y="20" font-size="19" fill="#6B645E">容量（' + machine.unitLabel + '）</text>');
+    out.push('<text x="' + L + '" y="20" font-size="19" fill="var(--muted)">容量（' + machine.unitLabel + '）</text>');
     for (var tick = 0; tick < 4; tick++) {
       var v = lo + (hi - lo) * tick / 3;
       var yy = y(v).toFixed(1);
-      out.push('<line x1="' + L + '" y1="' + yy + '" x2="' + (W - R) + '" y2="' + yy + '" stroke="#e3e6ea" stroke-width="1"/>');
-      out.push('<text x="' + (L - 8) + '" y="' + yy + '" font-size="19" fill="#6B645E" text-anchor="end" dominant-baseline="middle">' + fmt(v) + '</text>');
+      out.push('<line x1="' + L + '" y1="' + yy + '" x2="' + (W - R) + '" y2="' + yy + '" stroke="var(--line)" stroke-width="1"/>');
+      out.push('<text x="' + (L - 8) + '" y="' + yy + '" font-size="19" fill="var(--muted)" text-anchor="end" dominant-baseline="middle">' + fmt(v) + '</text>');
     }
     if (entries.length > 1) {
       var pts = entries.map(function (e, i) { return x(i).toFixed(1) + ',' + y(e.volume).toFixed(1); }).join(' ');
       out.push('<polygon points="' + x(0).toFixed(1) + ',' + (T + ih) + ' ' + pts + ' ' +
-        x(entries.length - 1).toFixed(1) + ',' + (T + ih) + '" fill="rgba(168,40,30,.08)"/>');
-      out.push('<polyline points="' + pts + '" fill="none" stroke="#A8281E" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>');
+        x(entries.length - 1).toFixed(1) + ',' + (T + ih) + '" fill="var(--primary)" fill-opacity=".09"/>');
+      out.push('<polyline points="' + pts + '" fill="none" stroke="var(--primary)" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>');
     }
     var lastLabelX = -Infinity;
     var maxIdx = values.indexOf(max);
@@ -384,18 +384,18 @@
       var cx = x(i), cy = y(e.volume);
       var last = i === entries.length - 1;
       out.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + (last ? 7 : 5) +
-        '" fill="' + (last ? '#A8281E' : '#fff') + '" stroke="#A8281E" stroke-width="3"><title>' +
+        '" fill="' + (last ? 'var(--primary)' : 'var(--card)') + '" stroke="var(--primary)" stroke-width="3"><title>' +
         fullDate(e.date) + ' 容量 ' + fmt(e.volume) + ' ' + machine.unitLabel + '</title></circle>');
       if (last || i === maxIdx) {
         var anchor = cx < L + 40 ? 'start' : cx > W - R - 40 ? 'end' : 'middle';
         var nearLatest = !last && x(entries.length - 1) - cx < 80 && Math.abs(y(entries[entries.length - 1].volume) - cy) < 24;
         var labelY = nearLatest ? cy + 27 : cy - 14;
-        out.push('<text x="' + cx.toFixed(1) + '" y="' + labelY.toFixed(1) + '" font-size="19" font-weight="700" fill="#1f2328" text-anchor="' + anchor + '">' + fmt(e.volume) + '</text>');
+        out.push('<text x="' + cx.toFixed(1) + '" y="' + labelY.toFixed(1) + '" font-size="19" font-weight="700" fill="var(--ink)" text-anchor="' + anchor + '">' + fmt(e.volume) + '</text>');
       }
       if (i === 0 || last || (cx - lastLabelX > 85 && x(entries.length - 1) - cx > 85)) {
         lastLabelX = cx;
         var anchor2 = cx < L + 30 ? 'start' : cx > W - R - 30 ? 'end' : 'middle';
-        out.push('<text x="' + cx.toFixed(1) + '" y="' + (H - 12) + '" font-size="19" fill="#6B645E" text-anchor="' + anchor2 + '">' + shortDate(e.date) + '</text>');
+        out.push('<text x="' + cx.toFixed(1) + '" y="' + (H - 12) + '" font-size="19" fill="var(--muted)" text-anchor="' + anchor2 + '">' + shortDate(e.date) + '</text>');
       }
     });
     out.push('</svg>');
@@ -448,18 +448,39 @@
     var svg = card.querySelector('svg');
     svg.setAttribute('aria-label', machine.name + '容量折線圖，最近一次 ' + fmt(latest.volume) +
       '，最高 ' + fmt(machine.maxVolume) + '，單位 ' + machine.unitLabel);
-    var selection = el('p', 'chart-selection', '點圖表查看該次容量');
+    var selection = el('p', 'chart-selection', '點選資料點，或用方向鍵查看容量');
+    selection.id = 'chart-selection';
     selection.setAttribute('role', 'status');
+    svg.setAttribute('tabindex', '0');
+    svg.setAttribute('aria-describedby', selection.id);
+    var points = Array.from(svg.querySelectorAll('circle'));
+    var selected = points.length - 1;
+    function selectPoint(index) {
+      points[selected].classList.remove('is-selected');
+      selected = index;
+      points[selected].classList.add('is-selected');
+      var entry = machine.entries[selected];
+      selection.textContent = fullDate(entry.date) + ' · ' + fmt(entry.volume) + ' ' + machine.unitLabel;
+    }
     svg.addEventListener('click', function (event) {
       var closest = Infinity;
-      svg.querySelectorAll('circle').forEach(function (point, index) {
+      var index = selected;
+      points.forEach(function (point, i) {
         var rect = point.getBoundingClientRect();
         var distance = Math.hypot(event.clientX - rect.x - rect.width / 2, event.clientY - rect.y - rect.height / 2);
-        if (distance >= closest) return;
-        closest = distance;
-        var entry = machine.entries[index];
-        selection.textContent = fullDate(entry.date) + ' · ' + fmt(entry.volume) + ' ' + machine.unitLabel;
+        if (distance < closest) { closest = distance; index = i; }
       });
+      selectPoint(index);
+    });
+    svg.addEventListener('keydown', function (event) {
+      var index = selected;
+      if (event.key === 'ArrowLeft') index = Math.max(0, index - 1);
+      else if (event.key === 'ArrowRight') index = Math.min(points.length - 1, index + 1);
+      else if (event.key === 'Home') index = 0;
+      else if (event.key === 'End') index = points.length - 1;
+      else if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      selectPoint(index);
     });
     card.appendChild(selection);
     body.appendChild(card);
@@ -497,7 +518,7 @@
     $('view-map').setAttribute('aria-selected', showToday ? 'false' : 'true');
     $('page-title').textContent = showToday ? '今日訓練' : '肌群圖';
     $('today-sync').hidden = !showToday;
-    document.title = showToday ? '今日訓練 · 健身訓練' : '肌群圖 · 健身訓練';
+    document.title = showToday ? '今日訓練 · 訓練誌' : '肌群圖 · 訓練誌';
     if (window.WMToday) {
       if (showToday) window.WMToday.show();
       else window.WMToday.hide();
@@ -549,7 +570,7 @@
       if ($('sheet').hidden) return;
       if (e.key === 'Escape') closeSheet();
       if (e.key === 'Tab') {
-        var focusables = $('sheet').querySelectorAll('button:not([hidden])');
+        var focusables = $('sheet').querySelectorAll('button:not([hidden]), svg[tabindex]');
         if (!focusables.length) return;
         var first = focusables[0];
         var last = focusables[focusables.length - 1];

@@ -435,6 +435,7 @@
     node.classList.add('is-removing');
     setTimeout(function () {
       if (!hiddenFor(date)[card.key]) return; // 動畫還沒跑完就按了復原
+      var hadFocus = node.contains(document.activeElement);
       if (node.parentNode) node.parentNode.removeChild(node);
       node.classList.remove('is-removing');
       node.style.transform = '';
@@ -445,6 +446,11 @@
       }
       paintSkipped();
       paintCards();
+      if (hadFocus) {
+        var next = Array.from(list.querySelectorAll('.tx-card')).find(function (card) { return card.dataset.key === openCard; });
+        if (next) focusCardControl(next);
+        else $('undo-btn').focus({ preventScroll: true });
+      }
       if (dayComplete()) showDone();
     }, 240);
     showUndo('已跳過「' + card.name + '」', function () { restoreCard(date, card.key); });
@@ -494,19 +500,59 @@
     }).forEach(function (k) { restoreCard(date, k); });
   }
 
+  function focusCardControl(card) {
+    if (!card) return;
+    var button = card.queueButton;
+    if (!button || !button.getClientRects().length) button = card.querySelector('.tx-expand');
+    button.focus({ preventScroll: true });
+  }
+
   function paintCards() {
-    var cards = Array.from($('today-list').querySelectorAll('.tx-card:not(.is-removing)'));
+    var list = $('today-list');
+    var queueBar = $('exercise-queue');
+    var cards = Array.from(list.querySelectorAll('.tx-card:not(.is-removing)'));
     var next = cards.find(function (node) { return !node.classList.contains('is-complete'); });
     if (openCard !== '' && !cards.some(function (node) { return node.dataset.key === openCard; })) {
       openCard = next ? next.dataset.key : null;
     }
     var done = cards.filter(function (node) { return node.classList.contains('is-complete'); }).length;
     $('today-progress').textContent = state.data ? done + ' / ' + cards.length : '—';
-    cards.forEach(function (node) {
-      var expanded = node.dataset.key === openCard;
-      node.querySelector('.tx-expand').setAttribute('aria-expanded', String(expanded));
-      node.querySelector('.tx-entry').hidden = !expanded;
+    var meter = $('session-progress');
+    meter.max = cards.length || 1;
+    meter.value = done;
+
+    list.style.setProperty('--exercise-count', Math.max(1, cards.length));
+    queueBar.hidden = !cards.length;
+    var buttons = cards.map(function (card) { return card.queueButton; });
+    Array.from(queueBar.children).forEach(function (button) {
+      if (buttons.indexOf(button) < 0) button.remove();
     });
+    var selected;
+    cards.forEach(function (node, index) {
+      var expanded = node.dataset.key === openCard;
+      var complete = node.classList.contains('is-complete');
+      var number = String(index + 1).padStart(2, '0');
+      node.querySelector('.tx-order').textContent = number;
+      var toggle = node.querySelector('.tx-expand');
+      toggle.setAttribute('aria-expanded', String(expanded));
+      node.querySelector('.tx-entry').hidden = !expanded;
+      var button = node.queueButton;
+      var caption = (complete ? '✓ ' : number + '　') + toggle.textContent;
+      if (button.textContent !== caption) button.textContent = caption;
+      button.setAttribute('aria-label', toggle.textContent + (complete ? '，已完成' : ''));
+      button.setAttribute('aria-pressed', String(expanded));
+      if (queueBar.children[index] !== button) queueBar.insertBefore(button, queueBar.children[index] || null);
+      if (expanded) selected = button;
+    });
+    if (selected && queueBar.clientWidth) {
+      var left = selected.offsetLeft;
+      var right = left + selected.offsetWidth;
+      if (left < queueBar.scrollLeft || right > queueBar.scrollLeft + queueBar.clientWidth) queueBar.scrollLeft = left - 2;
+    }
+    var hint = $('choose-exercise');
+    hint.hidden = !cards.length || !!selected;
+    hint.textContent = done === cards.length ? '所有動作已完成。選擇動作可查看或調整組數。' : '選擇動作以查看組數與上次紀錄。';
+    list.classList.toggle('has-editor', !!selected);
   }
 
   function render() {
@@ -565,6 +611,7 @@
       else $('today-list').appendChild(node);
     }
     paintCards();
+    return node;
   }
 
   function knownDates() {
@@ -712,9 +759,13 @@
   function exerciseCard(card, records) {
     var node = make('li', 'tx-card' + (card.added ? ' is-extra' : ''));
     node.setAttribute('data-key', card.key);
+    node.setAttribute('role', 'listitem');
     var last = lastFor(card.name);
     var setup = T.loadSetup(card, last);
     var head = make('div', 'tx-head');
+    var order = make('span', 'tx-order');
+    order.setAttribute('aria-hidden', 'true');
+    head.appendChild(order);
     var title = make('h3', 'tx-name');
     var toggle = make('button', 'tx-expand', card.name);
     toggle.type = 'button';
@@ -725,7 +776,13 @@
     toggle.addEventListener('click', function () {
       openCard = openCard === card.key ? '' : card.key;
       paintCards();
+      if (openCard === '' && !toggle.getClientRects().length) focusCardControl(node);
     });
+    var queueButton = make('button', 'queue-action');
+    queueButton.type = 'button';
+    queueButton.setAttribute('aria-controls', entry.id);
+    queueButton.addEventListener('click', function () { if (entry.hidden) toggle.click(); });
+    node.queueButton = queueButton;
     title.appendChild(toggle);
     title.appendChild(make('span', 'tx-check', '✓ 完成'));
     var heading = make('div', 'tx-heading');
@@ -742,20 +799,24 @@
     skip.addEventListener('click', function () { skipCard(card, node); });
     head.appendChild(skip);
     node.appendChild(head);
+    var entryHead = make('div', 'entry-heading');
+    entryHead.appendChild(make('h3', 'entry-title', card.name));
+    entryHead.appendChild(badges.cloneNode(true));
+    entry.appendChild(entryHead);
     var coach = T.coachLabel(card);
     if (coach || card.note) {
       var note = make('details', 'tx-note');
       note.open = true;
       note.appendChild(make('summary', null, coach || '教練建議'));
       if (card.note) note.appendChild(make('p', null, card.note));
-      node.appendChild(note);
+      entry.appendChild(note);
     }
     if (card.planned && card.planned !== card.name) entry.appendChild(make('p', 'tx-info', '菜單原本是：' + card.planned));
     var info = (card.extra || []).map(function (x) { return x.name + ' ' + x.value; });
     if (info.length) entry.appendChild(make('p', 'tx-info', info.join(' · ')));
-    if (last) node.appendChild(make('p', 'tx-last', '上次 ' + shortDate(last.date) + '：' + T.formatLast(last)));
+    if (last) entry.appendChild(make('p', 'tx-last', '上次 ' + shortDate(last.date) + '：' + T.formatLast(last)));
 
-    else if (card.replaced && !coach) node.appendChild(make('p', 'tx-last', '此動作尚無建議值或上次紀錄'));
+    else if (card.replaced && !coach) entry.appendChild(make('p', 'tx-last', '此動作尚無建議值或上次紀錄'));
 
     // 單位（kg / lb 滑塊）、每邊、換動作
     var tools = make('div', 'tx-tools');
@@ -798,7 +859,8 @@
         delete e.unit[card.key];
         delete e.perSide[card.key];
         saveEdits(e);
-        rerenderCard(card.key);
+        var updated = rerenderCard(card.key);
+        if (updated) updated.querySelector('.tx-swap').focus({ preventScroll: true });
         toast('已換成「' + name + '」');
       }, { name: card.name, planned: card.planned });
     });
@@ -814,6 +876,12 @@
       : Math.max(card.sets, Math.max.apply(null, [0].concat(used)));
     var rows = make('ol', 'tx-sets');
     for (var n = 1; n <= count; n++) rows.appendChild(setRow(card, setup, n, records[card.name + '|' + n], last, syncCard, deleteSet));
+    var labels = make('div', 'set-labels');
+    labels.setAttribute('aria-hidden', 'true');
+    ['組', '重量', '次數', '', ''].forEach(function (label) {
+      labels.appendChild(make('span', null, label));
+    });
+    entry.appendChild(labels);
     entry.appendChild(rows);
     var add = make('button', 'tx-add', '＋ 加一組');
     add.type = 'button';
@@ -892,9 +960,10 @@
         var next = incomplete.find(function (other) {
           return node.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING;
         }) || incomplete[0];
+        var needsFocus = entry.contains(document.activeElement);
         openCard = next ? next.dataset.key : '';
         paintCards();
-        if (entry.contains(document.activeElement)) toggle.focus({ preventScroll: true });
+        if (needsFocus) focusCardControl(next || node);
       } else if (node.isConnected) paintCards();
       return complete;
     }
@@ -1341,7 +1410,7 @@
     if (!box) return;
     box.textContent = '';
     if (!motionOn()) return;
-    var colors = ['#1e7a46', '#4cd182', '#b3261e', '#f3b4ab', '#ffd36b', '#fff4d6'];
+    var colors = ['#baf598', '#80cb75', '#73cdb6', '#eff6f3'];
     for (var i = 0; i < 18; i++) {
       var bit = make('i', 'done-bit');
       bit.style.left = (6 + Math.random() * 88) + '%';
@@ -1354,7 +1423,7 @@
   function burstAnime(api, box) {
     if (!box || !api) return false;
     box.textContent = '';
-    var colors = ['#1e7a46', '#4cd182', '#b3261e', '#f3b4ab', '#ffd36b', '#fff4d6'];
+    var colors = ['#baf598', '#80cb75', '#73cdb6', '#eff6f3'];
     var bits = [];
     var plan = [];
     var count = 34;
