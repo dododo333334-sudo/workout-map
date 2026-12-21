@@ -8,6 +8,12 @@
 2. 查看 `git status --short --branch`，確認目前分支、工作範圍與既有修改。以實際程式及測試核對文件描述。
 3. 先確認需求涉及前端、試算表後端或部署哪一層。單純文件任務只修改文件。
 
+## UI／UX 設計與前端美化
+
+- 進行 UI／UX 設計、介面審查、無障礙調整或互動改善前，必須閱讀並使用 [UI／UX Pro Max](.agents/skills/ui-ux-pro-max/SKILL.md)。
+- 新增畫面、調整版型、視覺層級、字體、配色或動畫時，也必須閱讀並使用 [Frontend Design](.agents/skills/frontend-design/SKILL.md)。工具沒有自動載入 Skill 時，直接開啟對應的 `SKILL.md`。
+- 以使用者要求與 [DESIGN.md](DESIGN.md) 為準。Skill 提供設計方法，沿用既有原生前端架構及資料流。套件或框架調整需另行確認範圍，勿執行未審查的上游命令。來源、授權及元件評估見 [設計輔助 Skill 整合評估](.agents/skills/README.md)。
+
 ## 修改界線
 
 - 保留既有資料來源、路由、試算表欄位、資料格式與離線同步行為。改動 API、紀錄識別碼、單位、容量公式或名稱別名時，先確認相容性與使用者授權的範圍。
