@@ -563,7 +563,9 @@
       if (sheetState.machine) renderChart();
       else if (sheetState.region) renderMuscle();
     });
-    if (history.state && history.state.workoutSheet) history.replaceState(null, '', location.href);
+    if (location.hash !== '#today' || history.state && history.state.workoutSheet) {
+      history.replaceState(null, '', '#today');
+    }
     paint();
   }
 
