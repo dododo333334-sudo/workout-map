@@ -101,10 +101,13 @@
 
   /* ---------- 離線佇列 ---------- */
   function queue() { return readJson(KEY_QUEUE, []); }
-  function enqueue(op) {
+  function stage(op) {
     op.v = Date.now() + Math.random();
     applyLocal(op);
     writeJson(KEY_QUEUE, T.queueAdd(queue(), op));
+  }
+  function enqueue(op) {
+    stage(op);
     return flush();
   }
   // 先把這組記進手機裡的當天紀錄，切頁或重畫時才不會不見。
@@ -175,8 +178,8 @@
       for (var i = 0; i < list.length; i++) if (list[i].id === op.id) { list[i] = op; return; }
       list.push(op);
     }
-    queue().forEach(add);
     inflightOps.forEach(add);
+    queue().forEach(add); // 同一組可能在傳送途中又修改了備註，以最新佇列為準。
     netSeq += 1;
     return { rev: writeRev, seq: netSeq, byDate: byDate };
   }
@@ -756,6 +759,69 @@
 
   function loadText(unit, perSide) { return unit + (perSide ? ' 每邊' : ''); }
 
+  function exerciseFeedback(entry, rows, name) {
+    var draftKey = 'workout-map.feedback.' + state.data.date + '.' + name;
+    var box = make('div', 'tx-feedback');
+    var label = make('label', null, '給教練的備註');
+    var input = make('textarea');
+    var hint = make('small');
+    input.id = entry.id + '-feedback';
+    label.htmlFor = input.id;
+    hint.id = input.id + '-hint';
+    input.setAttribute('aria-describedby', hint.id);
+    input.rows = 2;
+    input.placeholder = '例如最後兩下有點吃力，下次想維持重量';
+    box.append(label, input, hint);
+    entry.appendChild(box);
+
+    function completed() {
+      return Array.from(rows.children).map(function (row) { return row._api; })
+        .filter(function (api) { return api.getCurrent(); });
+    }
+    var initial = completed();
+    var saved = initial.map(function (api) { return T.splitFeedback(api.getCurrent().note).feedback; }).find(Boolean);
+    input.value = saved || readJson(draftKey, '');
+    var count = initial.length;
+    var timer;
+    function describe() {
+      hint.textContent = count ? '隨訓練紀錄自動同步到試算表' :
+        (input.value ? '草稿保留在此裝置，完成一組後自動同步' : '完成一組後自動同步到試算表');
+    }
+    function update(typing) {
+      var done = completed();
+      if (!typing && count === done.length) return;
+      count = done.length;
+      describe();
+      if (!count) {
+        writeJson(draftKey, input.value);
+        return;
+      }
+      var notes = T.feedbackNotes(done.map(function (api) { return api.getCurrent(); }), input.value);
+      done.forEach(function (api, i) {
+        var rec = api.getCurrent();
+        if ((rec.note || '') === notes[i]) return;
+        // 卡片顯示標準名稱，修改備註時保留試算表原本的機器名稱。
+        var source = state.data.logged.find(function (r) { return r.id === rec.id; }) || rec;
+        var op = Object.assign({}, source, { op: 'log', note: notes[i] });
+        api.setCurrent(op);
+        stage(op);
+      });
+      try { localStorage.removeItem(draftKey); } catch (err) {}
+      clearTimeout(timer);
+      if (typing) {
+        paintSync();
+        timer = setTimeout(flush, 800);
+      } else flush();
+    }
+    describe();
+    input.addEventListener('focus', function () {
+      input.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+    input.addEventListener('input', function () { update(true); });
+    input.addEventListener('blur', function () { clearTimeout(timer); flush(); });
+    return function () { update(false); };
+  }
+
   function exerciseCard(card, records) {
     var node = make('li', 'tx-card' + (card.added ? ' is-extra' : ''));
     node.setAttribute('data-key', card.key);
@@ -894,6 +960,7 @@
       closeDone();
     });
     entry.appendChild(add);
+    var syncFeedback = exerciseFeedback(entry, rows, card.name);
     node.appendChild(entry);
     function saveSetCount() {
       var e = readEdits();
@@ -947,6 +1014,7 @@
       Array.from(rows.children).forEach(function (row) { row._api.paintWeight(); });
     }
     function syncCard(justNow) {
+      syncFeedback();
       var was = node.classList.contains('is-complete');
       var list = node.querySelectorAll('.tx-set');
       var complete = list.length > 0;
@@ -1136,8 +1204,8 @@
       if (motionOn() && animeApi()) row.classList.add('is-anime');
       current = op;
       paint();
-      enqueue(op);
-      if (onChange) onChange(true);
+      stage(op);
+      onChange(true); // syncCard 附上草稿後再一起送出
       popSet(row, btn);
       startRest(card.rest, card.name + ' 第 ' + no + ' 組完成');
       if (dayComplete()) showDone();
@@ -1148,7 +1216,7 @@
       paintWeight: paintWeight,
       getNo: function () { return no; },
       getCurrent: function () { return current; },
-      setCurrent: function (op) { current = op; changed(); },
+      setCurrent: function (op) { current = op; paint(); },
       setNo: function (next) {
         no = next;
         noLabel.textContent = String(next);
