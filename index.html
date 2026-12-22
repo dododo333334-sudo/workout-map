@@ -3,76 +3,83 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F6F4F1">
-<title>每週訓練肌群圖</title>
+<meta name="theme-color" content="#101518">
+<title>今日訓練 · 訓練誌</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <main class="wrap">
   <header class="app-header">
-    <h1 id="page-title">今日訓練</h1>
+    <div class="app-brand"><span class="brand-mark" aria-hidden="true"></span><span>訓練誌</span></div>
     <button type="button" id="today-sync" class="today-sync">讀取中…</button>
+    <div class="sticky-bar">
+      <nav class="view-switch" role="tablist" aria-label="選擇頁面">
+        <button type="button" class="view-tab" id="view-today" role="tab" aria-selected="true" aria-controls="panel-today"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h8M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 10 2 2 5-5"/></svg>今日訓練</button>
+        <button type="button" class="view-tab" id="view-map" role="tab" aria-selected="false" aria-controls="panel-map"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7v10m12-10v10M3 9v6m18-6v6M6 12h12"/></svg>肌群圖</button>
+      </nav>
+    </div>
   </header>
-
-  <div class="sticky-bar">
-    <nav class="view-switch" role="tablist" aria-label="選擇頁面">
-      <button type="button" class="view-tab" id="view-today" role="tab" aria-selected="true" aria-controls="panel-today"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h8M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 10 2 2 5-5"/></svg>今日訓練</button>
-      <button type="button" class="view-tab" id="view-map" role="tab" aria-selected="false" aria-controls="panel-map"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7v10m12-10v10M3 9v6m18-6v6M6 12h12"/></svg>肌群圖</button>
-    </nav>
-  </div>
+  <h1 id="page-title">今日訓練</h1>
 
   <div id="panel-today" role="tabpanel" aria-labelledby="view-today">
-    <div class="today-dates">
-      <button type="button" class="today-step" id="today-prev" aria-label="前一天">‹</button>
-      <label class="today-current">
-        <span class="today-date" id="today-date">—</span>
-        <span class="today-day" id="today-day"></span>
-        <span id="today-refresh" class="today-refresh" hidden aria-live="polite">
-          <span class="today-spin" aria-hidden="true"></span>
-          <span>更新中</span>
-        </span>
-        <select id="today-pick" class="today-pick" aria-label="選擇日期"></select>
-      </label>
-      <button type="button" class="today-step" id="today-next" aria-label="後一天">›</button>
-    </div>
+    <section class="session-summary" aria-label="訓練摘要">
+      <div class="today-dates">
+        <button type="button" class="today-step" id="today-prev" aria-label="前一天">‹</button>
+        <label class="today-current">
+          <span class="today-date" id="today-date">—</span>
+          <span class="today-day" id="today-day"></span>
+          <span id="today-refresh" class="today-refresh" hidden aria-live="polite">
+            <span class="today-spin" aria-hidden="true"></span>
+            <span>更新中</span>
+          </span>
+          <select id="today-pick" class="today-pick" aria-label="選擇日期"></select>
+        </label>
+        <button type="button" class="today-step" id="today-next" aria-label="後一天">›</button>
+      </div>
+      <div class="today-summary">
+        <div id="today-steps" class="today-steps" role="status" aria-live="polite" aria-atomic="true" hidden>
+          <span class="today-steps-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+              <g fill="currentColor">
+                <ellipse cx="8" cy="16.2" rx="2.15" ry="3.15" transform="rotate(-18 8 16.2)"/>
+                <circle cx="6.15" cy="11.15" r="1.05"/>
+                <circle cx="8.15" cy="10.15" r="1.05"/>
+                <circle cx="10.05" cy="11.05" r="0.95"/>
+                <ellipse cx="16.15" cy="10.7" rx="2.15" ry="3.15" transform="rotate(16 16.15 10.7)"/>
+                <circle cx="14.25" cy="5.7" r="1.05"/>
+                <circle cx="16.35" cy="4.8" r="1.05"/>
+                <circle cx="18.15" cy="5.85" r="0.95"/>
+              </g>
+            </svg>
+          </span>
+          <span class="today-steps-kicker" aria-hidden="true">走路步數</span>
+          <span class="today-steps-figure" aria-hidden="true">
+            <span class="today-steps-count" id="today-steps-count"></span><span class="today-steps-unit">步</span>
+            <span class="today-steps-meta" id="today-steps-meta"></span>
+          </span>
+          <span class="today-steps-goal" id="today-steps-goal" hidden aria-hidden="true">
+            <span class="today-steps-pct" id="today-steps-pct"><span class="today-steps-pct-num" id="today-steps-pct-num"></span><span class="today-steps-pct-hint" id="today-steps-pct-hint"></span></span>
+            <span class="today-steps-track">
+              <span class="today-steps-fill" id="today-steps-fill"></span>
+            </span>
+          </span>
+          <span class="today-steps-live" id="today-steps-live"></span>
+          <button type="button" id="steps-sync" aria-label="同步步數" hidden>尚未同步 ↻</button>
+        </div>
+        <div class="today-progress" role="status">
+          <span>完成動作</span>
+          <strong id="today-progress">—</strong>
+          <progress id="session-progress" max="1" value="0" aria-hidden="true"></progress>
+        </div>
+      </div>
+    </section>
     <div id="today-error" class="today-error" role="alert" hidden>
       <span id="today-error-text"></span>
       <button type="button" id="today-retry" class="today-retry">重試</button>
     </div>
-    <div class="today-summary">
-    <div id="today-steps" class="today-steps" role="status" aria-live="polite" aria-atomic="true" hidden>
-      <span class="today-steps-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
-          <g fill="currentColor">
-            <ellipse cx="8" cy="16.2" rx="2.15" ry="3.15" transform="rotate(-18 8 16.2)"/>
-            <circle cx="6.15" cy="11.15" r="1.05"/>
-            <circle cx="8.15" cy="10.15" r="1.05"/>
-            <circle cx="10.05" cy="11.05" r="0.95"/>
-            <ellipse cx="16.15" cy="10.7" rx="2.15" ry="3.15" transform="rotate(16 16.15 10.7)"/>
-            <circle cx="14.25" cy="5.7" r="1.05"/>
-            <circle cx="16.35" cy="4.8" r="1.05"/>
-            <circle cx="18.15" cy="5.85" r="0.95"/>
-          </g>
-        </svg>
-      </span>
-      <span class="today-steps-kicker" aria-hidden="true">走路步數</span>
-      <span class="today-steps-figure" aria-hidden="true">
-        <span class="today-steps-count" id="today-steps-count"></span><span class="today-steps-unit">步</span>
-        <span class="today-steps-meta" id="today-steps-meta"></span>
-      </span>
-      <span class="today-steps-goal" id="today-steps-goal" hidden aria-hidden="true">
-        <span class="today-steps-pct" id="today-steps-pct"><span class="today-steps-pct-num" id="today-steps-pct-num"></span><span class="today-steps-pct-hint" id="today-steps-pct-hint"></span></span>
-        <span class="today-steps-track">
-          <span class="today-steps-fill" id="today-steps-fill"></span>
-        </span>
-      </span>
-      <span class="today-steps-live" id="today-steps-live"></span>
-      <button type="button" id="steps-sync" hidden>同步步數</button>
-    </div>
-    <div class="today-progress" role="status">
-      <span>完成動作</span>
-      <strong id="today-progress">—</strong>
-    </div>
+    <div class="program-heading">
+      <h2>訓練菜單</h2>
+      <button type="button" id="today-add-ex" class="tx-add today-add-ex" hidden>＋ 加一個動作</button>
     </div>
     <div id="today-loading" class="today-loading" hidden role="status" aria-live="polite">
       <span class="today-spin" aria-hidden="true"></span>
@@ -80,38 +87,44 @@
       <span class="today-skel" aria-hidden="true"></span>
       <span class="today-skel" aria-hidden="true"></span>
     </div>
-    <ol id="today-list" class="today-list"></ol>
-    <button type="button" id="today-add-ex" class="tx-add today-add-ex" hidden>＋ 加一個動作</button>
+    <nav id="exercise-queue" class="exercise-queue" aria-label="選擇訓練動作" hidden></nav>
+    <ol id="today-list" class="today-list" role="list"></ol>
+    <p id="choose-exercise" class="choose-exercise" hidden></p>
     <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」；今天不想做的動作按「跳過」就可以拿掉，只影響這個畫面，不會動菜單和已記的組數，復原或重新整理就會回來。點 ✕ 刪除一組，必要時可在 5 秒內復原。</p>
   </div>
   <div id="panel-map" role="tabpanel" aria-labelledby="view-map" hidden>
-    <nav id="tabs" class="tabs" role="tablist" aria-label="選擇訓練日"></nav>
-    <p id="day-title" class="day-title"></p>
-    <p class="map-hint">點肌肉看容量變化</p>
+    <div class="map-toolbar">
+      <nav id="tabs" class="tabs" role="tablist" aria-label="選擇訓練日"></nav>
+      <p id="day-title" class="day-title"></p>
+    </div>
     <p id="day-note" class="note" hidden></p>
 
     <section class="layout">
-      <div class="diagram-card">
+      <section class="diagram-card" aria-labelledby="diagram-title">
+        <div class="diagram-heading">
+          <h2 id="diagram-title">肌群分布</h2>
+          <p class="map-hint">選擇肌肉查看相關動作與歷史容量</p>
+        </div>
         <div class="figures">
           <figure><svg id="fig-front"></svg><figcaption>正面</figcaption></figure>
           <figure><svg id="fig-back"></svg><figcaption>背面</figcaption></figure>
         </div>
         <div class="legend">
-          <span><i class="sw p"></i>主要（深色）</span>
-          <span><i class="sw s"></i>次要（淺色）</span>
+          <span><i class="sw p"></i>主要</span>
+          <span><i class="sw s"></i>次要</span>
           <span><i class="sw n"></i>未練到</span>
         </div>
         <p id="muscle-info" class="muscle-info" aria-live="polite"></p>
-      </div>
+      </section>
 
-      <div class="list-card">
+      <section class="list-card" aria-labelledby="view-mode">
         <div class="list-head">
           <h2 id="view-mode" class="view-mode"></h2>
           <button id="show-all" type="button" class="show-all" hidden>顯示全部</button>
         </div>
         <ul id="exercises" class="exercises"></ul>
         <p class="hint">點圖上的肌肉看相關動作，再點動作看容量折線圖。點下面的動作只看它練到的肌群，再點一次回到整天。</p>
-      </div>
+      </section>
     </section>
   </div>
 </main>
