@@ -5,6 +5,16 @@ const fs = require('fs');
 const path = require('path');
 const T = require('../train-core.js');
 
+// 同一動作只寫一份回饋，保留單組備註、跨行文字，刪組後可轉移或清空。
+const feedback = '=1+1\n最後一組吃力';
+const notes = T.feedbackNotes([{note:'原有備註'}, {}], feedback);
+assert.deepStrictEqual(notes, ['原有備註\n給教練：' + feedback, '']);
+assert.strictEqual(T.splitFeedback(notes[0]).feedback, feedback);
+assert.deepStrictEqual(T.feedbackNotes([{}, {note:notes[0]}], '更新'), ['', '原有備註\n給教練：更新']);
+assert.deepStrictEqual(T.feedbackNotes([{note:notes[0]}], ''), ['原有備註']);
+assert.deepStrictEqual(T.feedbackNotes([{}], feedback), ['給教練：' + feedback]);
+assert.deepStrictEqual(T.feedbackNotes([{note:notes[0]}, {note:'給教練：舊版'}], '新'), ['原有備註\n給教練：新', '']);
+
 // 倒數用結束時間計算：中間不管過了幾次 tick，剩餘時間只看現在幾點。
 assert.strictEqual(T.remainingMs(10000, 4000), 6000);
 assert.strictEqual(T.remainingMs(10000, 12000), 0);

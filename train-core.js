@@ -290,6 +290,23 @@
     return { weight: weight, reps: reps };
   }
 
+  // 動作回饋附在原有單組備註後面，保留原文。固定標頭讓輸入的公式也只是文字。
+  function splitFeedback(note) {
+    var text = String(note || '');
+    var marker = /(^|\n)給教練：/.exec(text);
+    if (!marker) return { base: text, feedback: '' };
+    return { base: text.slice(0, marker.index), feedback: text.slice(marker.index + marker[0].length) };
+  }
+  function feedbackNotes(records, value) {
+    var parts = records.map(function (r) { return splitFeedback(r.note); });
+    var owner = parts.findIndex(function (part) { return part.feedback; });
+    if (owner < 0) owner = 0;
+    return parts.map(function (part, i) {
+      if (!value.trim() || i !== owner) return part.base;
+      return (part.base ? part.base + '\n' : '') + '給教練：' + value;
+    });
+  }
+
   // 伺服器上的紀錄加上還沒送出的佇列，得到每一組目前的狀態。
   // key 是「動作|第幾組」，動作先過 canonicalName：舊名字寫的紀錄會併到現在的名字底下。
   // 同一組換了組號（刪掉前面一組、後面的往前移）或被刪掉時，先拿掉舊位置。
@@ -614,6 +631,7 @@
     loadSetup: loadSetup, buildCards: buildCards, prefill: prefill,
     formatLast: formatLast, STEPS_GOAL: STEPS_GOAL, stepsDisplay: stepsDisplay, dayCode: dayCode, recordsToSessions: recordsToSessions,
     sanitizeWeight: sanitizeWeight, sanitizeReps: sanitizeReps, parseSetInput: parseSetInput,
+    splitFeedback: splitFeedback, feedbackNotes: feedbackNotes,
     setRecords: setRecords, coachLabel: coachLabel,
     assignOrder: assignOrder, sessionSummary: sessionSummary, summaryLine: summaryLine,
     alarmPending: alarmPending, ringDash: ringDash,

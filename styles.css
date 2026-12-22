@@ -733,6 +733,15 @@ body:has(.rest:not([hidden])) .wrap { padding-bottom: calc(196px + env(safe-area
 .tx-del, .tx-done { min-height: 48px; padding: 0; }
 .tx-set.is-done { background: var(--ok-bg); }
 .tx-set.is-done .tx-done { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok); }
+.tx-feedback { display: grid; gap: 7px; margin-top: 16px; font-size: 14px; }
+.tx-feedback label { font-weight: 700; }
+.tx-feedback textarea {
+  width: 100%; min-width: 0; padding: 10px 12px; resize: vertical; scroll-margin-block-end: 200px;
+  border: 1px solid var(--input-border); border-radius: var(--radius);
+  color: var(--ink); background: var(--bg); font: inherit; font-size: 16px; line-height: 1.5;
+}
+.tx-feedback textarea::placeholder, .tx-feedback small { color: var(--muted); opacity: 1; font-size: 13px; }
+.tx-feedback textarea:focus { outline: 2px solid var(--primary); outline-offset: 2px; }
 .tx-add { min-height: 44px; border-radius: var(--radius); }
 .tx-sets { margin-top: 0; }
 .set-labels, .tx-set {
