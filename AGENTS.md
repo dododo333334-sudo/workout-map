@@ -10,10 +10,11 @@
 
 ## UI／UX 設計與前端美化
 
-- 進行 UI 設計前，主動查閱 [UI 設計參考](UI_REFERENCES.md) 中的 Motion Primitives、Animate UI、Aceternity UI、Cult UI 和 React Bits。依本次操作情境挑選合適模式，簡述取捨。外站無法存取時，依本地摘要和 Skills 評估並註明限制。
 - 進行 UI／UX 設計、介面審查、無障礙調整或互動改善前，必須閱讀並使用 [UI／UX Pro Max](.agents/skills/ui-ux-pro-max/SKILL.md)。
 - 新增畫面、調整版型、視覺層級、字體、配色或動畫時，也必須閱讀並使用 [Frontend Design](.agents/skills/frontend-design/SKILL.md)。工具沒有自動載入 Skill 時，直接開啟對應的 `SKILL.md`。
 - 以使用者要求與 [DESIGN.md](DESIGN.md) 為準。Skill 提供設計方法，沿用既有原生前端架構及資料流。套件或框架調整需另行確認範圍，勿執行未審查的上游命令。來源、授權及元件評估見 [設計輔助 Skill 整合評估](.agents/skills/README.md)。
+- UI／UX 設計前主動依任務查閱 [UI_REFERENCES.md](UI_REFERENCES.md) 對應項目，選用相關案例即可，無須每次瀏覽全部網站。簡述設計取捨，外站無法存取時依本地摘要及 Skills 評估並註明限制。沿用以上兩項 Skill 的適用規則。引用外部程式或素材前核對當版授權、相依套件及再散布限制，授權不明時僅觀察設計。
+- 優先以原生 HTML、CSS 和 JavaScript 自行實作，維持手機觸控流暢與 `prefers-reduced-motion` 支援。避免疊加特效、為單一元件改用 React 或增加不必要的依賴。
 
 ## 修改界線
 
