@@ -280,3 +280,68 @@ assert.strictEqual(g.post({ action: 'steps', steps: 0, date: '2026-12-08' }).ok,
 assert.strictEqual(g.get({ date: '2026-12-08' }).steps.count, 0);
 
 console.log('gas ok');
+
+// Adam OS 僅用合成資料，讀取不應建立工作表、取得寫入鎖或變更任何儲存格。
+{
+  const api = loadGas();
+  const { ctx, sheets } = api;
+  const key = require('crypto').randomBytes(32).toString('hex');
+  let configured = null;
+  ctx.PropertiesService = { getScriptProperties: () => ({
+    getProperty: name => name === 'ADAM_FITNESS_READ_KEY' ? configured : null
+  }) };
+  const req = { action: 'fitness', from: '2024-02-29', to: '2024-03-01', key };
+  assert.equal(api.post(req).error, 'unauthorized');
+  configured = key;
+  assert.equal(api.post({ ...req, key: 'wrong' }).error, 'unauthorized');
+  for (const change of [{ from: '2023-02-29' }, { to: '2024-01-01' },
+    { to: '2025-03-01' }, { sections: ['__proto__'] }, { sections: ['說明'] },
+    { sections: ['menu', 'menu'] }, { sections: [] }]) {
+    assert.equal(api.post({ ...req, ...change }).error, 'invalid_request');
+  }
+  assert.deepEqual(Object.keys(sheets), ['工作表1']);
+  const op = { op: 'log', id: 'fixture', date: req.from, exercise: 'Test', weight: 5,
+    reps: 2, note: '熱身；空槓；private', day: 'A' };
+  api.post(op);
+  const log = sheets['紀錄'].data;
+  log[0].push('RIR', '私有欄位');
+  log[1].push(0, 'private');
+  api.post({ ...op, reps: 3 });
+  assert.strictEqual(log[1][12], 0);
+  api.post({ ...op, id: 'other', date: '2024-03-02', note: '=1+1' });
+  assert.equal(log[2][9], "'=1+1");
+  assert.equal(api.get({ action: 'fitness' }).result, 'error');
+  const ss = ctx.SpreadsheetApp.getActiveSpreadsheet();
+  const schema = ctx.fitnessSchema_();
+  for (const [name, cols, reference] of Object.values(schema)) {
+    if (ss.getSheetByName(name)) continue;
+    const sh = ss.insertSheet(name);
+    sh.data = [cols, [reference ? 'Example' : req.to, 0]];
+  }
+  sheets['步數'].data = [ctx.STEPS_HEAD, [new Date('2024-02-28T16:01:00Z'), 0]];
+  const before = JSON.stringify(sheets, (k, v) => k === 'reads' ? undefined : v);
+  ctx.LockService = null;
+  const result = api.post({ ...req, ops: [{ op: 'delete', id: 'fixture' }] });
+  assert.equal(result.result, 'success');
+  assert.equal(Object.keys(result.data).length, 9);
+  assert.equal(result.data.records.length, 1);
+  const record = result.data.records[0];
+  assert.strictEqual(record.RIR, 0);
+  assert.strictEqual(record['力竭'], null);
+  assert.strictEqual(record['空槓'], true);
+  assert.equal(record['熱身組'], '是');
+  assert.equal(record['次數'], 3);
+  assert(!JSON.stringify(result).includes('private'));
+  assert(!JSON.stringify(result).includes(key));
+  assert.strictEqual(result.data.steps[0]['步數'], 0);
+  assert.equal(result.data.steps[0]['日期'], req.from);
+  assert.equal(result.data.exercises[0]['統一名稱'], 'Example');
+  assert.equal(JSON.stringify(sheets, (k, v) => k === 'reads' ? undefined : v), before);
+  delete sheets['健康數據'];
+  sheets['飲食紀錄'].data = [['日期']];
+  const partial = api.post({ ...req, sections: ['records', 'health', 'nutrition'] });
+  assert.equal(partial.result, 'partial');
+  assert.deepEqual(partial.unavailable, ['health', 'nutrition']);
+  assert.deepEqual(Object.keys(partial.data), ['records']);
+  console.log('fitness read ok');
+}

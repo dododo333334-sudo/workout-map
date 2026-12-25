@@ -152,6 +152,14 @@ function menuRangeResponse_(menu, records, dates, today, p, steps) {
 }
 
 function doPost(e) {
+  var body;
+  try {
+    body = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return json_({ result: 'error', error: '無效的 JSON' });
+  }
+  if (body && body.action === 'fitness') return fitnessRead_(body);
+
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(20000);
@@ -159,7 +167,6 @@ function doPost(e) {
     return json_({ result: 'error', error: '太多人同時寫入，請稍後再試。' });
   }
   try {
-    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     // iPhone「捷徑」同步步數：{ action: 'steps', steps: 8420, date?: 'YYYY-MM-DD' }
     if (body && !Array.isArray(body) && body.action === 'steps') return json_(writeSteps_(body));
     var ops = Array.isArray(body.ops) ? body.ops : [body];
@@ -341,6 +348,10 @@ function applyOp_(log, op) {
     log.insertRowsAfter(log.getMaxRows(), 500);
     log.getRange(target, 1, 500, 1).setNumberFormat('@');
   }
+  // 避免將外部文字當成試算表公式執行。
+  line = line.map(function (v) {
+    return typeof v === 'string' && /^\s*=/.test(v) ? "'" + v : v;
+  });
   log.getRange(target, 1, 1, lc.width).setValues([line]);
   return { id: op.id, op: 'log', updated: !!row };
 }
@@ -631,4 +642,93 @@ function loadSheetsCached_(sh) {
     cacheWrite_('log', records, logPack.gen);
   }
   return { menu: menu, records: records };
+}
+
+// 獨立的唯讀路徑。不走 ensureSheets_、寫入鎖或舊版的共享快取。
+function fitnessRead_(body) {
+  try {
+    var key = PropertiesService.getScriptProperties().getProperty('ADAM_FITNESS_READ_KEY');
+    if (!key || !/^[a-f0-9]{64}$/i.test(key) || body.key !== key) {
+      return json_({ result: 'error', error: 'unauthorized' });
+    }
+    var days = isRealIso_(body.from) && isRealIso_(body.to) ?
+      inclusiveDays_(body.from, body.to) : 0;
+    var schema = fitnessSchema_();
+    var parts = body.sections === undefined ? Object.keys(schema) : body.sections;
+    if (days < 1 || days > 366 || !Array.isArray(parts) || !parts.length ||
+        parts.length > Object.keys(schema).length || parts.some(function (p, i) {
+          return typeof p !== 'string' || !Object.prototype.hasOwnProperty.call(schema, p) ||
+            parts.indexOf(p) !== i;
+        })) return json_({ result: 'error', error: 'invalid_request' });
+
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var data = {}, unavailable = [];
+    parts.forEach(function (p) {
+      try {
+        data[p] = fitnessRows_(ss, schema[p], body.from, body.to);
+      } catch (err) {
+        unavailable.push(p);
+      }
+    });
+    return json_({ result: unavailable.length ? 'partial' : 'success', version: 1,
+      from: body.from, to: body.to, today: todayIso_(), timeZone: TZ,
+      fetchedAt: new Date().toISOString(), data: data, unavailable: unavailable });
+  } catch (err) {
+    return json_({ result: 'error', error: 'unavailable' });
+  }
+}
+
+function fitnessSchema_() {
+  // 第一欄是日期或識別欄；第三項 true 表示不限日期的參考表。
+  return {
+    menu: [MENU_SHEET, MENU_HEAD.filter(function (h) { return h !== '備註'; })],
+    records: [LOG_SHEET, LOG_HEAD.filter(function (h) { return h !== '備註'; }).concat([
+      'RIR', '實際組間休息（秒）', '訓練總時間（分鐘）', '熱身組', '力竭', '動作替換原因', '訓練平均心率（bpm）'
+    ])],
+    steps: [STEPS_SHEET, STEPS_HEAD],
+    body: ['身體組成', '日期|體重 (kg)|體脂率 (%)|骨骼肌量 (kg)|腰圍 (cm)|脂肪量 (kg)|除脂體重 (kg)|BMI|七日平均體重 (kg)'.split('|')],
+    health: ['健康數據', '日期|睡眠 (分鐘)|靜止心率 (bpm)|HRV (ms)|活動熱量 (kcal)|運動 (分鐘)|深層睡眠 (分鐘)|REM 睡眠 (分鐘)|血氧 (%)|VO₂ Max (mL/kg/min)|呼吸速率 (次/分)'.split('|')],
+    nutrition: ['飲食紀錄', '日期|總熱量 (kcal)|蛋白質 (g)|碳水化合物 (g)|脂肪 (g)|飲水量 (mL)'.split('|')],
+    reviews: ['教練分析', '週起始日|肌力變化|各肌群訓練量|恢復狀況|減脂保肌成效|停滯動作|課表調整與原因|上次調整成效|是否需要減量週'.split('|')],
+    exercises: ['動作資料庫', '統一名稱|舊名稱（以｜分隔）|主要肌群|次要肌群'.split('|'), true],
+    settings: ['個人設定', '項目|設定值|單位或填寫方式'.split('|'), true]
+  };
+}
+
+function fitnessRows_(ss, spec, from, to) {
+  var sheet = ss.getSheetByName(spec[0]);
+  if (!sheet || !sheet.getLastRow()) throw new Error('missing');
+  var values = sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn()).getValues();
+  var headers = values.shift().map(function (v) { return String(v).trim(); });
+  var fields = spec[1];
+  var indexes = fields.map(function (name) {
+    var i = headers.indexOf(name);
+    if (i !== headers.lastIndexOf(name) ||
+        (i < 0 && !(spec[0] === LOG_SHEET && LOG_HEAD.indexOf(name) < 0))) {
+      throw new Error('schema');
+    }
+    return i;
+  });
+  var rows = [];
+  values.forEach(function (line) {
+    var first = line[indexes[0]];
+    if (first === '' || first == null) return;
+    var date = spec[2] ? null : isoOf_(first);
+    if (!spec[2] && (!isRealIso_(date) || date < from || date > to)) return;
+    var item = {};
+    fields.forEach(function (name, i) {
+      var value = line[indexes[i]];
+      if (i === 0 && date) value = date;
+      if (value instanceof Date) value = stamp_(value);
+      item[name] = value === '' || value == null ? null : value;
+    });
+    if (spec[0] === LOG_SHEET) {
+      // 匯入的舊組數只在備註標記熱身、空槓，不回傳其他自由文字。
+      var tags = String(line[headers.indexOf('備註')] || '').split(/[;；]/);
+      if (item['熱身組'] == null && tags.indexOf('熱身') >= 0) item['熱身組'] = '是';
+      item['空槓'] = tags.indexOf('空槓') >= 0;
+    }
+    rows.push(item);
+  });
+  return rows;
 }
