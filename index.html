@@ -12,16 +12,10 @@
   <header class="app-header">
     <div class="app-brand"><span class="brand-mark" aria-hidden="true"></span><span>訓練誌</span></div>
     <button type="button" id="today-sync" class="today-sync">讀取中…</button>
-    <div class="sticky-bar">
-      <nav class="view-switch" role="tablist" aria-label="選擇頁面">
-        <button type="button" class="view-tab" id="view-today" role="tab" aria-selected="true" aria-controls="panel-today"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h8M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 10 2 2 5-5"/></svg>今日訓練</button>
-        <button type="button" class="view-tab" id="view-map" role="tab" aria-selected="false" aria-controls="panel-map"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7v10m12-10v10M3 9v6m18-6v6M6 12h12"/></svg>肌群圖</button>
-      </nav>
-    </div>
   </header>
   <h1 id="page-title">今日訓練</h1>
 
-  <div id="panel-today" role="tabpanel" aria-labelledby="view-today">
+  <div id="panel-today" role="region" aria-labelledby="page-title">
     <section class="session-summary" aria-label="訓練摘要">
       <div class="today-dates">
         <button type="button" class="today-step" id="today-prev" aria-label="前一天">‹</button>
@@ -92,56 +86,7 @@
     <p id="choose-exercise" class="choose-exercise" hidden></p>
     <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」；今天不想做的動作按「跳過」就可以拿掉，只影響這個畫面，不會動菜單和已記的組數，復原或重新整理就會回來。點 ✕ 刪除一組，必要時可在 5 秒內復原。</p>
   </div>
-  <div id="panel-map" role="tabpanel" aria-labelledby="view-map" hidden>
-    <div class="map-toolbar">
-      <nav id="tabs" class="tabs" role="tablist" aria-label="選擇訓練日"></nav>
-      <p id="day-title" class="day-title"></p>
-    </div>
-    <p id="day-note" class="note" hidden></p>
-
-    <section class="layout">
-      <section class="diagram-card" aria-labelledby="diagram-title">
-        <div class="diagram-heading">
-          <h2 id="diagram-title">肌群分布</h2>
-          <p class="map-hint">選擇肌肉查看相關動作與歷史容量</p>
-        </div>
-        <div class="figures">
-          <figure><svg id="fig-front"></svg><figcaption>正面</figcaption></figure>
-          <figure><svg id="fig-back"></svg><figcaption>背面</figcaption></figure>
-        </div>
-        <div class="legend">
-          <span><i class="sw p"></i>主要</span>
-          <span><i class="sw s"></i>次要</span>
-          <span><i class="sw n"></i>未練到</span>
-        </div>
-        <p id="muscle-info" class="muscle-info" aria-live="polite"></p>
-      </section>
-
-      <section class="list-card" aria-labelledby="view-mode">
-        <div class="list-head">
-          <h2 id="view-mode" class="view-mode"></h2>
-          <button id="show-all" type="button" class="show-all" hidden>顯示全部</button>
-        </div>
-        <ul id="exercises" class="exercises"></ul>
-        <p class="hint">點圖上的肌肉看相關動作，再點動作看容量折線圖。點下面的動作只看它練到的肌群，再點一次回到整天。</p>
-      </section>
-    </section>
-  </div>
 </main>
-
-<div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
-  <div class="sheet-card">
-    <div class="sheet-head">
-      <button type="button" id="sheet-back" class="sheet-back" hidden></button>
-      <div class="sheet-titles">
-        <h2 id="sheet-title" class="sheet-title"></h2>
-        <p id="sheet-sub" class="sheet-sub"></p>
-      </div>
-      <button type="button" id="sheet-close" class="sheet-close" aria-label="關閉">✕</button>
-    </div>
-    <div id="sheet-body" class="sheet-body"></div>
-  </div>
-</div>
 
 <div id="rest-flash" class="rest-flash" hidden></div>
 <div id="rest" class="rest" role="timer" aria-live="polite" hidden>
@@ -186,12 +131,10 @@
   <button type="button" id="undo-btn">復原</button>
 </div>
 <script src="data.js"></script>
-<script src="app.js"></script>
 <script src="log.js"></script>
 <script src="train-core.js"></script>
 <!-- anime.js v4.5.0 (MIT). 讀不到時今日訓練維持原本的 CSS 動畫。 -->
 <script src="vendor/anime.umd.min.js"></script>
 <script src="train.js"></script>
-<script src="muscle-sheet.js"></script>
 </body>
 </html>

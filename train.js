@@ -11,7 +11,7 @@
   var T = window.WMTrain;
   var WEEK = '日一二三四五六';
 
-  var state = { data: null, date: null, dates: [], loading: false, error: '', active: false };
+  var state = { data: null, date: null, dates: [], loading: false, error: '' };
   var restTimer = null;
   var wakeLock = null;
   var audio = null;
@@ -559,7 +559,6 @@
   }
 
   function render() {
-    if (!state.active) return;
     closeDone();
     hideUndo();
     var list = $('today-list');
@@ -993,7 +992,7 @@
         syncCard(false);
         closeDone();
       }, 5000, function () {
-        if (state.active && state.data && state.data.date === date && dayComplete()) showDone();
+        if (state.data && state.data.date === date && dayComplete()) showDone();
       });
       closeDone();
     }
@@ -1247,11 +1246,8 @@
     pickerDone = null;
     pickerSwapFrom = null;
   }
-  // 主要肌群用肌群圖那邊本來就有的動作—肌群對應（課表＋訓練紀錄的機器），這裡不另建一份。
-  // 回傳主要肌群在人體圖上的區塊，上胸跟胸大肌這種有重疊的也算同肌群；對應不到回 null。
   function primaryRegions(name) {
-    if (!name || !window.WMMuscleSheet || !window.WMMuscleSheet.primaryRegions) return null;
-    return window.WMMuscleSheet.primaryRegions(name);
+    return T.primaryRegions(name, window.DAYS, window.MUSCLES);
   }
   function paintPicker() {
     var q = $('picker-input').value.trim().toLowerCase();
@@ -1835,46 +1831,32 @@
 
   /* ---------- 螢幕常亮 ---------- */
   function keepAwake() {
-    if (!state.active || wakeLock || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+    if (wakeLock || !navigator.wakeLock || document.visibilityState !== 'visible') return;
     navigator.wakeLock.request('screen').then(function (lock) {
       wakeLock = lock;
       lock.addEventListener('release', function () { wakeLock = null; });
     }, function () {});
   }
 
-  /* ---------- 試算表紀錄給肌群圖 ---------- */
-  function publishRecords(records) {
-    window.WM_SHEET_LOG = T.recordsToSessions(records);
-    window.dispatchEvent(new Event('wm:sheet-log'));
-  }
+  // 今日已完成組數與上次訓練預填仍需讀取試算表紀錄。
   function loadRecords() {
     return getJson({ action: 'records' }).then(function (data) {
       if (!Array.isArray(data.records)) return null;
       writeJson(KEY_RECORDS, data.records);
-      publishRecords(data.records);
       return data.records;
     }, function () { return null; });
   }
 
-  /* ---------- 進出分頁 ---------- */
-  function show() {
-    var first = !state.data && !state.loading;
-    state.active = true;
-    if (first) load(null);
-    else render();
-    showRest();
-    flush();
-    if (readJson(KEY_REST, null)) keepAwake();
-  }
-  function hide() {
-    state.active = false;
-    if (wakeLock) wakeLock.release().catch(function () {});
+  // 舊書籤也留在今日訓練；改網址時不重載，保留填到一半的組數。
+  function normalizeRoute() {
+    if (location.hash !== '#today' || (history.state && history.state.workoutSheet)) {
+      history.replaceState(null, '', '#today');
+    }
   }
 
   function init() {
     if (!$('panel-today') || !T) return;
     restoreCacheCounters();
-    publishRecords(readJson(KEY_RECORDS, []));
     initialRecords = loadRecords();
     $('today-prev').addEventListener('click', function () { step(-1); });
     $('today-next').addEventListener('click', function () { step(1); });
@@ -1910,7 +1892,12 @@
     });
     window.addEventListener('online', flush);
     setInterval(function () { if (queue().length) flush(); }, 30000);
-    window.WMToday = { show: show, hide: hide };
+    normalizeRoute();
+    window.addEventListener('hashchange', normalizeRoute);
+    load(null);
+    showRest();
+    flush();
+    if (readJson(KEY_REST, null)) keepAwake();
   }
   function step(dir) {
     var dates = knownDates();

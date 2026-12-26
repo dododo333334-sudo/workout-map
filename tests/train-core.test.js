@@ -5,6 +5,19 @@ const fs = require('fs');
 const path = require('path');
 const T = require('../train-core.js');
 
+// 只載入換動作的資料，不需要人體圖或彈窗程式。
+const catalog = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../data.js'), 'utf8'), { window: catalog });
+const regions = name => T.primaryRegions(name, catalog.DAYS, catalog.MUSCLES);
+assert.deepStrictEqual(regions('坐姿器械胸推'), ['pec-upper', 'pec-lower']);
+assert.deepStrictEqual(regions('器械上斜胸推'), ['pec-upper']);
+assert.deepStrictEqual(regions('自訂深蹲'), ['quads', 'glute-max']);
+assert.deepStrictEqual(regions('坐姿划船機'), regions('划船（公斤機）'));
+assert.deepStrictEqual(regions('自訂動作'), null);
+assert.deepStrictEqual(T.primaryRegions('超級組合', [{exercises:[
+  {name:'超級組', primary:['上胸']}, {name:'超級組合', primary:['股四頭']}
+]}], catalog.MUSCLES), ['quads']);
+
 // 同一動作只寫一份回饋，保留單組備註、跨行文字，刪組後可轉移或清空。
 const feedback = '=1+1\n最後一組吃力';
 const notes = T.feedbackNotes([{note:'原有備註'}, {}], feedback);

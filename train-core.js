@@ -31,7 +31,7 @@
     return m ? Number(m[0]) : null;
   }
 
-  // 同一台機器的舊寫法、簡稱 → 現在菜單在用的名字。選單、肌群圖、紀錄分組都先過這裡，
+  // 同一台機器的舊寫法、簡稱 → 現在菜單在用的名字。選單和紀錄分組都先過這裡，
   // 同一台機器就不會出現兩個名字；舊紀錄用舊名字存的，也會併到現在的名字底下。
   // 注意：下拉四種握把、划船三台、反向飛鳥兩台、上胸推兩台（掛槓片／插銷式）、
   // 站立式側平舉機與器械側平舉、Cable 二頭彎舉與器械二頭彎舉，都是不同機器，不要合併。
@@ -61,6 +61,97 @@
   function canonicalName(name) {
     var text = String(name || '').trim();
     return ALIAS_BY_KEY[nameKey(text)] || text;
+  }
+
+  var PULL = ['背闊肌'];
+  var ROW = ['背闊肌', '菱形肌', '斜方肌中下部'];
+  var INCLINE = ['上胸'];
+  var REAR = ['後三角'];
+  var EXACT = {
+    '腿推機': ['股四頭', '臀大肌'],
+    '坐姿器械胸推（掛槓片）': ['胸大肌'],
+    '器械坐姿上胸推（掛槓片）': INCLINE,
+    '插銷式上斜胸推': INCLINE,
+    '器械斜躺肩推（插銷）': ['前三角', '中三角'],
+    '腿伸屈機': ['股四頭'],
+    '蝴蝶機反向飛鳥': REAR,
+    '反向飛鳥（第二台）': REAR,
+    '站立式側平舉機（插銷）': ['中三角'],
+    '器械側平舉': ['中三角'],
+    '器械二頭彎舉': ['肱二頭'],
+    'Cable 三頭下壓': ['肱三頭'],
+    'Cable 二頭彎舉（繩索）': ['肱二頭'],
+    '坐姿腿彎舉': ['腿後肌群'],
+    '髖外展機': ['臀中肌、臀小肌'],
+    '坐姿划船機（插銷）': ROW,
+    '划船（公斤機）': ROW,
+    'Newtech M-Torture 2-way row（掛槓片）': ROW,
+    '器械把手下拉（插銷）': PULL,
+    '滑輪下拉（橫握把）': PULL,
+    '下拉（雙單握把）': PULL,
+    '寬握 Cable 下拉': PULL
+  };
+  var KEYWORDS = [
+    [/腿彎舉|腿後/, ['腿後肌群']],
+    [/腿伸|屈伸/, ['股四頭']],
+    [/腿推|深蹲|哈克/, ['股四頭', '臀大肌']],
+    [/髖外展|外展/, ['臀中肌、臀小肌']],
+    [/臀推|髖推|臀橋/, ['臀大肌']],
+    [/內收/, ['內收肌']],
+    [/小腿|提踵/, ['小腿腓腸肌']],
+    [/硬舉/, ['臀大肌', '腿後肌群']],
+    [/背伸|挺身/, ['豎脊肌']],
+    [/捲腹|腹肌|核心/, ['腹直肌']],
+    [/側平舉/, ['中三角']],
+    [/反向飛鳥|後束|面拉/, REAR],
+    [/肩推|推舉/, ['前三角', '中三角']],
+    [/上斜|上胸/, INCLINE],
+    [/胸推|臥推|夾胸|飛鳥/, ['胸大肌']],
+    [/三頭/, ['肱三頭']],
+    [/二頭|彎舉/, ['肱二頭']],
+    [/下拉|引體/, PULL],
+    [/划船|row/i, ROW],
+    [/聳肩/, ['斜方肌上部']],
+    [/前臂|腕/, ['前臂']],
+    [/肩/, ['前三角']],
+    [/胸/, ['胸大肌']],
+    [/背/, ['背闊肌']],
+    [/腿/, ['股四頭']]
+  ];
+
+  function normName(v) { return String(v || '').toLowerCase().replace(/\s+/g, ''); }
+
+  // 換動作依主要肌群分組，先比對機器名稱，再比對課表和關鍵字。
+  function primaryRegions(machine, days, muscles) {
+    var name = canonicalName(machine);
+    if (!name) return null;
+    var primary = Object.prototype.hasOwnProperty.call(EXACT, name) ? EXACT[name] : null;
+    if (!primary) {
+      var normalized = normName(name);
+      var longest = 0;
+      (days || []).forEach(function (day) {
+        (day.exercises || []).forEach(function (ex) {
+          var program = normName(ex.name);
+          if (program.length < 3 || program.length <= longest) return;
+          if (normalized.indexOf(program) >= 0 || program.indexOf(normalized) >= 0) {
+            primary = ex.primary;
+            longest = program.length;
+          }
+        });
+      });
+    }
+    if (!primary) {
+      var match = KEYWORDS.find(function (entry) { return entry[0].test(name); });
+      if (!match) return null;
+      primary = match[1];
+    }
+    var regions = [];
+    primary.forEach(function (muscle) {
+      ((muscles && muscles[muscle]) || []).forEach(function (region) {
+        if (regions.indexOf(region) < 0) regions.push(region);
+      });
+    });
+    return regions;
   }
 
   // 依實際做的動作決定休息時間，未分類的動作沿用菜單秒數。
@@ -435,7 +526,7 @@
     return !!(rest && !rest.fired && remainingMs(rest.endAt, now) <= 0);
   }
 
-  // 試算表「紀錄」→ log.js 同樣格式的 sessions，讓肌群圖一起顯示。
+  // 試算表「紀錄」→ log.js 同樣格式的 sessions，保留既有格式轉換。
   function recordsToSessions(records) {
     var byKey = {};
     var order = [];
@@ -626,7 +717,7 @@
   var api = {
     DEFAULTS: DEFAULTS, INPUT_LIMITS: INPUT_LIMITS,
     remainingMs: remainingMs, shiftEnd: shiftEnd, clockText: clockText, firstNumber: firstNumber,
-    canonicalName: canonicalName,
+    canonicalName: canonicalName, primaryRegions: primaryRegions,
     queueAdd: queueAdd, queueDrop: queueDrop, acknowledgedOps: acknowledgedOps, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,
     loadSetup: loadSetup, buildCards: buildCards, prefill: prefill,
     formatLast: formatLast, STEPS_GOAL: STEPS_GOAL, stepsDisplay: stepsDisplay, dayCode: dayCode, recordsToSessions: recordsToSessions,
