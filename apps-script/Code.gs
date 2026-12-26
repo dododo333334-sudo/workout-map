@@ -159,6 +159,7 @@ function doPost(e) {
     return json_({ result: 'error', error: '無效的 JSON' });
   }
   if (body && body.action === 'fitness') return fitnessRead_(body);
+  if (body && body.action === 'body') return bodySync_(body);
 
   var lock = LockService.getScriptLock();
   try {
@@ -188,6 +189,90 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// 捷徑只同步當天的體重和體脂率。驗證與訓練、步數、唯讀查詢完全分開。
+function bodySync_(body) {
+  var locked = false, lock;
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var key = props.getProperty('ADAM_BODY_WRITE_KEY');
+    if (!key || !/^[!-~]{24,128}$/.test(key) || body.key !== key ||
+        key === props.getProperty('ADAM_FITNESS_READ_KEY')) {
+      return json_({ result: 'error', error: 'unauthorized' });
+    }
+    var fields = ['action', 'key', 'date', 'weight', 'bodyFat'];
+    if (Object.keys(body).some(function (k) { return fields.indexOf(k) < 0; })) {
+      return json_({ result: 'error', error: 'invalid_request' });
+    }
+    if ([body.weight, body.bodyFat].some(function (v) {
+      return v == null || (typeof v === 'string' && !v.trim());
+    })) return json_({ result: 'skipped', reason: 'missing_measurement' });
+
+    var weight = bodyNumber_(body.weight, false);
+    var pct = bodyNumber_(body.bodyFat, true);
+    if (!isRealIso_(body.date) || body.date !== todayIso_() ||
+        !(weight > 0 && weight <= 500) || !(pct >= 1 && pct < 100)) {
+      return json_({ result: 'error', error: 'invalid_measurement' });
+    }
+    lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    locked = true;
+    return json_(saveBody_(body.date, weight, pct));
+  } catch (err) {
+    // 錯誤訊息不帶試算表內容、請求或金鑰。
+    return json_({ result: 'error', error: 'unavailable' });
+  } finally {
+    if (locked) lock.releaseLock();
+  }
+}
+
+function bodyNumber_(raw, fat) {
+  if (typeof raw !== 'number' && typeof raw !== 'string') return NaN;
+  var text = String(raw).trim();
+  var pattern = fat ? /^(\d+(?:\.\d+)?)\s*([%％])?$/ :
+    /^(\d+(?:\.\d+)?)\s*(?:kg|公斤|千克)?$/i;
+  var match = pattern.exec(text);
+  if (!match) return NaN;
+  var value = Number(match[1]);
+  // 捷徑可能送出 0.23 或 23%。表格公式採用百分點 23。
+  if (fat && !match[2] && value < 1) value *= 100;
+  return Math.round(value * 100) / 100;
+}
+
+function saveBody_(date, weight, pct) {
+  var spec = fitnessSchema_().body;
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(spec[0]);
+  if (!sheet || !sheet.getLastRow()) return { result: 'error', error: 'missing_sheet' };
+  var headers = sheet.getRange(1, 1, 1, spec[1].length).getValues()[0];
+  if (spec[1].some(function (h, i) { return headers[i] !== h; })) {
+    return { result: 'error', error: 'schema' };
+  }
+
+  // F:I 是整欄公式，不能用工作表最後一列判斷應寫入的位置。
+  var n = sheet.getLastRow() - 1;
+  var rows = n ? sheet.getRange(2, 1, n, 5).getValues() : [];
+  var target = 0, next = 2;
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (row.some(function (cell) { return cell !== '' && cell != null; })) next = i + 3;
+    if (isoOf_(row[0]) !== date) continue;
+    if (target) return { result: 'error', error: 'duplicate_date' };
+    target = i + 2;
+  }
+  var index = target || next;
+  if (index > sheet.getMaxRows()) return { result: 'error', error: 'sheet_full' };
+  var range = sheet.getRange(index, 1, 1, 3);
+  if (range.getFormulas()[0].some(Boolean)) return { result: 'error', error: 'formula_conflict' };
+  // 真實日期讓七日平均公式可比較日期。只寫 A:C，不碰手填的骨骼肌量、腰圍與公式。
+  var day = new Date(date + 'T00:00:00+08:00');
+  range.setValues([[day, weight, pct]]);
+  SpreadsheetApp.flush();
+  var saved = range.getValues()[0];
+  if (isoOf_(saved[0]) !== date || saved[1] !== weight || saved[2] !== pct) {
+    return { result: 'error', error: 'verification_failed' };
+  }
+  return { result: 'success', date: date };
 }
 
 // ---- 步數（iPhone 捷徑同步）----

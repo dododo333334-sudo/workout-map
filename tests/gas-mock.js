@@ -30,6 +30,11 @@ const makeSheet = name => {
             return v === undefined ? '' : v;
           }));
       },
+      getFormulas: () => Array.from({ length: nrows }, (_, r) =>
+        Array.from({ length: ncols }, (_, c) => {
+          const v = (sh.data[row + r - 1] || [])[col + c - 1];
+          return typeof v === 'string' && v.startsWith('=') ? v : '';
+        })),
       setNumberFormat: () => {}
     })
   };
@@ -75,7 +80,7 @@ const loadGas = () => {
   };
   const ctx = {
     console, JSON, Math, Date, Object, Array, String, Number, isFinite, isNaN,
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     CacheService: { getScriptCache: () => cache },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ content: s, setMimeType() { return this; } }) },

@@ -345,3 +345,78 @@ console.log('gas ok');
   assert.deepEqual(Object.keys(partial.data), ['records']);
   console.log('fitness read ok');
 }
+
+// 身體組成同步使用自己的寫入金鑰，與唯讀報表及舊訓練寫入分流。
+{
+  const api = loadGas();
+  const { ctx, sheets } = api;
+  const secret = () => require('crypto').randomBytes(24).toString('base64url');
+  const props = { ADAM_FITNESS_READ_KEY: require('crypto').randomBytes(32).toString('hex') };
+  ctx.PropertiesService = { getScriptProperties: () => ({ getProperty: name => props[name] }) };
+  const day = '2024-02-29';
+  ctx.todayIso_ = () => day;
+  const req = { action: 'body', key: secret(), date: day, weight: '70.5 公斤', bodyFat: '23%' };
+  const post = changes => api.post({ ...req, ...changes });
+  assert.equal(post().error, 'unauthorized');
+  props.ADAM_BODY_WRITE_KEY = props.ADAM_FITNESS_READ_KEY;
+  assert.equal(post({ key: props.ADAM_FITNESS_READ_KEY }).error, 'unauthorized');
+  props.ADAM_BODY_WRITE_KEY = req.key;
+  assert.equal(post({ key: props.ADAM_FITNESS_READ_KEY }).error, 'unauthorized');
+  assert.equal(post({ action: 'fitness' }).error, 'unauthorized');
+  assert.equal(post({ ops: [] }).error, 'invalid_request');
+  assert.equal(post({ bodyFat: '' }).result, 'skipped');
+  assert.equal(post({ weight: null }).result, 'skipped');
+  for (const invalid of [{date: '2024-02-28'}, {date: '2024-02-30'}, {date: ''},
+    {weight: 0}, {weight: '=1+1'}, {weight: '120 lb'}, {weight: [70]}, {weight: true},
+    {bodyFat: -3}, {bodyFat: '0.23%'}, {bodyFat: '100%'}, {bodyFat: '二十'}]) {
+    assert.equal(post(invalid).error, 'invalid_measurement');
+  }
+  assert.equal(post().error, 'missing_sheet');
+  assert.deepEqual(Object.keys(sheets), ['工作表1']);
+  const table = ctx.SpreadsheetApp.getActiveSpreadsheet().insertSheet('身體組成');
+  const header = ctx.fitnessSchema_().body[1];
+  table.data = [['日期', 'wrong']];
+  assert.equal(post().error, 'schema');
+  const formulas = ['=ARRAYFORMULA(1)', '=ARRAYFORMULA(2)', '=ARRAYFORMULA(3)', '=MAP(4)'];
+  table.data = [header, ['', '', '', '', '', ...formulas], [], []];
+  const events = [];
+  ctx.LockService.getScriptLock = () => ({
+    waitLock() { events.push('lock'); }, releaseLock() { events.push('release'); }
+  });
+  ctx.SpreadsheetApp.flush = () => events.push('flush');
+  assert.deepEqual(post(), {result:'success',date:day});
+  assert.deepEqual(events, ['lock','flush','release']);
+  const row = table.data[1];
+  assert.equal(row[0].toISOString(), '2024-02-28T16:00:00.000Z');
+  assert.deepEqual(row.slice(1, 3), [70.5,23]);
+  row[3] = 26; row[4] = 80;
+  assert.equal(post({ weight:'71 kg', bodyFat:0.225 }).result, 'success');
+  assert.deepEqual(row.slice(1), [71,22.5,26,80,...formulas]);
+  assert.deepEqual(table.data[2], []);
+  const read = api.post({action:'fitness', key:props.ADAM_FITNESS_READ_KEY, from:day,to:day,sections:['body']});
+  assert.equal(read.data.body.length, 1);
+  assert.equal(read.data.body[0]['日期'],day);
+  assert.equal(read.data.body[0]['體脂率 (%)'],22.5);
+  assert.equal(read.data.body[0]['體重 (kg)'],71);
+  table.data[2] = [day];
+  assert.equal(post().error,'duplicate_date');
+  assert.equal(row[1],71);
+  table.data[2] = [];
+  row[1] = '=1+1';
+  assert.equal(post().error, 'formula_conflict');
+  assert.equal(row[1], '=1+1');
+  row[1] = 71;
+  ctx.todayIso_ = () => '2024-03-01';
+  table.maxRows = 2;
+  assert.equal(post({date:ctx.todayIso_()}).error,'sheet_full');
+  table.maxRows = 1000;
+  ctx.SpreadsheetApp.flush = () => { throw new Error(req.key); };
+  assert.deepEqual(post({date:ctx.todayIso_()}), {result:'error', error:'unavailable'});
+  assert.equal(events.at(-1), 'release');
+  ctx.SpreadsheetApp.flush = () => {};
+  assert.equal(post({date:ctx.todayIso_()}).result,'success');
+  assert.equal(table.data[2][1],70.5);
+  assert.deepEqual(table.data[3], []);
+  assert.deepEqual(Object.keys(sheets), ['工作表1','身體組成']);
+  console.log('body sync ok');
+}
