@@ -420,3 +420,60 @@ console.log('gas ok');
   assert.deepEqual(Object.keys(sheets), ['工作表1','身體組成']);
   console.log('body sync ok');
 }
+
+// 恢復資料只接受當天的三項彙總值，缺項不能清掉舊值。
+{
+  const api = loadGas();
+  const {ctx} = api;
+  const secret = () => require('crypto').randomBytes(32).toString('hex');
+  const props = {ADAM_FITNESS_READ_KEY:secret(), ADAM_BODY_WRITE_KEY:secret()};
+  ctx.PropertiesService = { getScriptProperties: () => ({getProperty:k=>props[k]}) };
+  const day = '2024-02-29';
+  ctx.todayIso_ = () => day;
+  const key = secret();
+  const post = changes => api.post({action:'recovery', date:day, key, ...changes});
+  assert.equal(post().error, 'unauthorized');
+  for (const other of Object.values(props)) {
+    props.ADAM_RECOVERY_WRITE_KEY = other;
+    assert.equal(post({key:other}).error, 'unauthorized');
+  }
+  props.ADAM_RECOVERY_WRITE_KEY = key;
+  assert.equal(post({key:props.ADAM_BODY_WRITE_KEY}).error, 'unauthorized');
+  assert.equal(post({action:'fitness'}).error, 'unauthorized');
+  assert.equal(post({action:'body'}).error, 'unauthorized');
+  assert.equal(post({sleepMinutes:' ',hrv:null}).result, 'skipped');
+  assert.equal(post({other:10}).error, 'invalid_request');
+  for (const date of ['2024-02-28','2024-03-01',null]) assert.equal(post({date}).error,'invalid_date');
+  for (const hrv of [0,-1,2001,[],true,'=1+1','42 ms']) assert.equal(post({hrv}).field,'hrv');
+  assert.equal(post({sleepMinutes:1500}).field,'sleepMinutes');
+  assert.equal(post({restingHR:301}).field,'restingHR');
+  assert.equal(post({hrv:52}).error,'missing_sheet');
+  const t = ctx.SpreadsheetApp.getActiveSpreadsheet().insertSheet('健康數據');
+  const header = ctx.fitnessSchema_().health[1];
+  t.data = [['wrong']];
+  assert.equal(post({hrv:52}).error,'schema');
+  t.data = [header];
+  assert.deepEqual(post({date:' '+day+' ',sleepMinutes:'420',restingHR:'62.7'}),{result:'success',date:day});
+  t.data[1][4] = 300;
+  t.data[1][10] = '=1+1';
+  const origLock = ctx.LockService.getScriptLock;
+  ctx.LockService.getScriptLock = () => ({waitLock(){throw Error('busy');}});
+  assert.equal(post({hrv:52}).error,'unavailable');
+  ctx.LockService.getScriptLock = origLock;
+  for (let i=0;i<2;i++) assert.equal(post({sleepMinutes:'',hrv:'52.123'}).result,'success');
+  assert.equal(t.data.length,2);
+  assert.deepEqual(t.data[1].slice(1,5),[420,62.7,52.12,300]);
+  assert.equal(t.data[1][10],'=1+1');
+  const read = api.post({action:'fitness',key:props.ADAM_FITNESS_READ_KEY,from:day,to:day,sections:['health']});
+  assert.equal(read.data.health.length,1);
+  const item=read.data.health[0];
+  assert.deepEqual(header.slice(0,4).map(k=>item[k]),[day,420,62.7,52.12]);
+  t.data.push([day]);
+  assert.equal(post({hrv:55}).error,'duplicate_date');
+  t.data=[header,[day,'=SUM(3)']];
+  assert.equal(post({hrv:55}).error,'formula_conflict');
+  t.data=[header,['2024-02-28']];
+  t.maxRows=2;
+  assert.equal(post({hrv:55}).error,'sheet_full');
+  console.log('recovery sync ok');
+}

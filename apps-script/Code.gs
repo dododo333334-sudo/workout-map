@@ -159,6 +159,7 @@ function doPost(e) {
     return json_({ result: 'error', error: '無效的 JSON' });
   }
   if (body && body.action === 'fitness') return fitnessRead_(body);
+  if (body && body.action === 'recovery') return recoverySync_(body);
   if (body && body.action === 'body') return bodySync_(body);
 
   var lock = LockService.getScriptLock();
@@ -272,6 +273,89 @@ function saveBody_(date, weight, pct) {
   if (isoOf_(saved[0]) !== date || saved[1] !== weight || saved[2] !== pct) {
     return { result: 'error', error: 'verification_failed' };
   }
+  return { result: 'success', date: date };
+}
+
+// 每日恢復指標可分次送達。只接受當日彙總值，不傳原始健康樣本。
+function recoverySync_(body) {
+  var lock, locked = false;
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var key = props.getProperty('ADAM_RECOVERY_WRITE_KEY');
+    if (!key || !/^[!-~]{24,128}$/.test(key) || body.key !== key ||
+        key === props.getProperty('ADAM_FITNESS_READ_KEY') ||
+        key === props.getProperty('ADAM_BODY_WRITE_KEY')) {
+      return json_({ result: 'error', error: 'unauthorized' });
+    }
+    var names = ['sleepMinutes', 'restingHR', 'hrv'];
+    var allowed = ['action', 'key', 'date'].concat(names);
+    if (Object.keys(body).some(function (k) { return allowed.indexOf(k) < 0; })) {
+      return json_({ result: 'error', error: 'invalid_request' });
+    }
+    var date = typeof body.date === 'string' ? body.date.trim() : '';
+    if (!isRealIso_(date) || date !== todayIso_()) {
+      return json_({ result: 'error', error: 'invalid_date' });
+    }
+    var metrics = [], limits = [1440, 300, 2000];
+    for (var i = 0; i < names.length; i++) {
+      var v = body[names[i]];
+      if (v == null || (typeof v === 'string' && !v.trim())) {
+        metrics.push(null);
+        continue;
+      }
+      var n = Math.round(Number(v) * 100) / 100;
+      if ((typeof v !== 'number' && typeof v !== 'string') ||
+          !/^\d+(?:\.\d+)?$/.test(String(v).trim()) || !(n > 0 && n <= limits[i])) {
+        return json_({ result: 'error', error: 'invalid_measurement', field: names[i] });
+      }
+      metrics.push(n);
+    }
+    if (!metrics.some(Boolean)) return json_({ result: 'skipped', reason: 'missing_measurement' });
+    lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    locked = true;
+    return json_(saveRecovery_(date, metrics));
+  } catch (err) {
+    return json_({ result: 'error', error: 'unavailable' });
+  } finally {
+    if (locked) lock.releaseLock();
+  }
+}
+
+function saveRecovery_(date, metrics) {
+  var spec = fitnessSchema_().health;
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(spec[0]);
+  if (!sheet || !sheet.getLastRow()) return { result: 'error', error: 'missing_sheet' };
+  var width = spec[1].length;
+  var headers = sheet.getRange(1, 1, 1, width).getValues()[0];
+  if (spec[1].some(function (h, i) { return headers[i] !== h; })) {
+    return { result: 'error', error: 'schema' };
+  }
+  var count = sheet.getLastRow() - 1;
+  var rows = count ? sheet.getRange(2, 1, count, width).getValues() : [];
+  var target = 0, next = 2;
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].some(function (v) { return v !== '' && v != null; })) next = i + 3;
+    if (isoOf_(rows[i][0]) !== date) continue;
+    if (target) return { result: 'error', error: 'duplicate_date' };
+    target = i + 2;
+  }
+  if (!target && next > sheet.getMaxRows()) return { result: 'error', error: 'sheet_full' };
+  var range = sheet.getRange(target || next, 1, 1, 4);
+  if (range.getFormulas()[0].some(Boolean)) return { result: 'error', error: 'formula_conflict' };
+  var row = range.getValues()[0];
+  if (!target) row[0] = new Date(date + 'T00:00:00+08:00');
+  metrics.forEach(function (v, j) { if (v != null) row[j + 1] = v; });
+  // 不把既有自由文字當公式重寫。
+  if (row.some(function (v) { return typeof v === 'string' && v.charAt(0) === '='; })) {
+    return { result: 'error', error: 'formula_conflict' };
+  }
+  range.setValues([row]);
+  SpreadsheetApp.flush();
+  var saved = range.getValues()[0];
+  if (isoOf_(saved[0]) !== date || metrics.some(function (v, j) {
+    return v != null && saved[j + 1] !== v;
+  })) return { result: 'error', error: 'verification_failed' };
   return { result: 'success', date: date };
 }
 
