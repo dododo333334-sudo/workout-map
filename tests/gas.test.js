@@ -77,7 +77,7 @@ g.sheets['菜單'].data.push([new Date('2026-12-16T00:00:00+08:00'), 'Day A', 1,
 g.forgetCache();
 res = g.get({ date: '2026-12-16' });
 assert.strictEqual(res.items.length, 1);
-assert.strictEqual(res.items[0].rest, T.DEFAULTS.rest, '休息秒數空白用預設值（跟 train-core.js 的 DEFAULTS.rest 一致）');
+assert.strictEqual(res.items[0].rest, null, '空白保留給前端分類');
 
 // 欄位依標題對應：Luna 加欄、換順序都不影響；空白或沒有的選填欄位略過
 const g2 = loadGas();
@@ -91,9 +91,9 @@ menu.data = [
 g2.forgetCache();
 res = g2.get({ date: '2026-12-20' });
 assert.strictEqual(res.result, 'success', res.error);
-assert.deepStrictEqual(res.items.map(i => i.exercise + i.sets + '/' + i.rest + '/' + i.unit), ['腿推機3/120/', '側平舉3/90/']);
+assert.deepStrictEqual(res.items.map(i => i.exercise + i.sets + '/' + i.rest + '/' + i.unit), ['腿推機3/120/', '側平舉3/null/']);
 assert.strictEqual(res.items[1].sets, T.DEFAULTS.sets, '組數空白用預設值');
-assert.strictEqual(res.items[1].rest, T.DEFAULTS.rest, '休息秒數空白用預設值');
+assert.strictEqual(res.items[1].rest, null, '空白保留給前端分類');
 assert.deepStrictEqual(res.items[0].extra, [{ name: 'RPE', value: '8' }, { name: '熱身組', value: '1' }]);
 assert.deepStrictEqual(res.items[1].extra, []);
 assert.strictEqual(res.items[1].weight, null);
@@ -476,4 +476,65 @@ console.log('gas ok');
   t.maxRows=2;
   assert.equal(post({hrv:55}).error,'sheet_full');
   console.log('recovery sync ok');
+}
+
+// 以模擬的 J、N 欄驗證訓練網站、單格補寫與 Adam OS 的唯讀格式。
+{
+  const api = loadGas();
+  api.get({});
+  const menu = api.sheets['菜單'].data;
+  const date = '2026-12-20';
+  for (const [i, value] of [90, 137, '', 0, -1, 'abc', true].entries()) {
+    menu.push([date, 'Day A', i+1, '器械側平舉', 3, 10, 20, 'kg', '', value]);
+  }
+  api.forgetCache();
+  const items = api.get({date}).items;
+  assert.deepStrictEqual(items.map(m => m.rest), [90,137,null,null,null,null,null]);
+  assert.deepStrictEqual(T.buildCards(items).map(c => c.rest), [90,137,75,75,75,75,75]);
+  const log = api.sheets['紀錄'].data;
+  const field = '實際組間休息（秒）';
+  log[0].push('RIR', field, '其他公式');
+  const record = {...set, date, id:'rest-case', exercise:'器械側平舉'};
+  const op = {op:'rest', id:record.id, date, exercise:record.exercise, seconds:105};
+  const send = change => api.post({...op,...change}).done[0];
+  assert.ok(send().error);
+  assert.equal(log.length, 1);
+  api.post({...record,id:'another'});
+  api.post(record);
+  log[2].push(2,'','=A3');
+  const before = JSON.stringify(log);
+  for (const change of [{seconds:-1},{seconds:1.5},{seconds:null},{date:'2026-12-21'},{exercise:'其他'}]) {
+    assert.ok(send(change).error);
+  }
+  assert.equal(JSON.stringify(log),before);
+  log[2][13]='=A1';
+  assert.ok(send().error);
+  assert.equal(log[2][13],'=A1');
+  log[2][13]='';
+  log.push(log[2].slice());
+  assert.ok(send().error);
+  log.pop();
+  assert.equal(send().op, 'rest');
+  assert.equal(send().op, 'rest');
+  assert.ok(send({seconds:70}).error);
+  const expected = JSON.parse(before);
+  expected[2][13]=105;
+  assert.deepStrictEqual(log,expected);
+  api.post({...record, note:'更新'});
+  assert.deepStrictEqual(log[2].slice(12), [2,105,'=A3']);
+  const key = require('crypto').randomBytes(32).toString('hex');
+  api.ctx.PropertiesService = { getScriptProperties:()=>({getProperty:()=>key}) };
+  const read = () => api.post({action:'fitness', from:date, to:date, key, sections:['records']});
+  assert.deepStrictEqual(read().data.records.map(r => r[field]), [null,105]);
+  const another = {...record,id:'new'};
+  assert.deepStrictEqual(api.post({ops:[another,{...op,id:'new',seconds:70}]}).done.map(o=>o.op), ['log','rest']);
+  assert.equal(read().data.records[2][field],70);
+  api.post({op:'delete',id:record.id});
+  assert.ok(send().error);
+  assert.equal(log.length,3);
+  assert.equal(send({id:'another',seconds:0}).op,'rest');
+  assert.deepStrictEqual(read().data.records.map(r=>r[field]),[0,70]);
+  log[0][13]='其他欄位';
+  assert.ok(send({id:'new'}).error);
+  console.log('rest sync ok');
 }

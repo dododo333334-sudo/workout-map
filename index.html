@@ -84,27 +84,28 @@
     <nav id="exercise-queue" class="exercise-queue" aria-label="選擇訓練動作" hidden></nav>
     <ol id="today-list" class="today-list" role="list"></ol>
     <p id="choose-exercise" class="choose-exercise" hidden></p>
-    <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表，並開始組間休息倒數；點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」；今天不想做的動作按「跳過」就可以拿掉，只影響這個畫面，不會動菜單和已記的組數，復原或重新整理就會回來。點 ✕ 刪除一組，必要時可在 5 秒內復原。</p>
+    <p class="hint">菜單由 Luna 寫在 Google 試算表「健身紀錄 workout-log」。填好重量和次數按「完成」就會存進試算表。組間按「開始下一組」或「跳過」記錄實際休息。點 ✓ 可以撤銷。順序不用照菜單，機器有人在用可以按「換動作」；今天不想做的動作按「跳過」就可以拿掉，只影響這個畫面，不會動菜單和已記的組數，復原或重新整理就會回來。點 ✕ 刪除一組，必要時可在 5 秒內復原。</p>
   </div>
 </main>
 
 <div id="rest-flash" class="rest-flash" hidden></div>
-<div id="rest" class="rest" role="timer" aria-live="polite" hidden>
+<div id="rest" class="rest" role="group" aria-label="組間休息" hidden>
   <div class="rest-dial">
     <svg viewBox="0 0 120 120" aria-hidden="true">
       <circle class="rest-track" cx="60" cy="60" r="54"></circle>
       <circle class="rest-ring" id="rest-ring" cx="60" cy="60" r="54"></circle>
     </svg>
-    <span class="rest-time" id="rest-time">0:00</span>
+    <span class="rest-time" id="rest-time" role="timer">0:00</span>
   </div>
   <div class="rest-side">
     <p class="rest-label" id="rest-label"></p>
     <div class="rest-actions">
       <button type="button" class="rest-btn" id="rest-minus">−15 秒</button>
       <button type="button" class="rest-btn" id="rest-plus">＋15 秒</button>
-      <button type="button" class="rest-btn rest-skip" id="rest-skip">跳過</button>
+      <button type="button" class="rest-btn" id="rest-skip">跳過</button>
     </div>
   </div>
+  <button type="button" class="rest-btn rest-next" id="rest-next">開始下一組</button>
 </div>
 <div id="picker" class="picker" role="dialog" aria-modal="true" aria-labelledby="picker-title" hidden>
   <form id="picker-form" class="picker-card">

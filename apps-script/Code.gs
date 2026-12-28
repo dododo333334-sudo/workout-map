@@ -54,7 +54,7 @@ var HELP_ROWS = [
   ['8. 建議重量：照機器上的數字寫，例如 45，不要換算。空白的話網頁用上次的重量。'],
   ['9. 單位：kg 或 lb，跟機器一樣。'],
   ['10. 每邊：掛槓片、兩邊各掛這個重量寫「是」，否則寫「否」或空白。網頁會顯示「45 lb 每邊」。'],
-  ['11. 休息秒數：網頁依實際動作設定倒數。Day A 坐姿器械胸推 165 秒，腿推/划船/下拉/上斜胸推/肩推 120 秒，已辨識的單關節動作 75 秒。其他動作用這欄的秒數，空白用 90。'],
+  ['11. 休息秒數：優先使用本欄正整數秒數。未填或無效時依動作套用 165、120 或 75 秒，其他動作 90 秒。'],
   ['12. 備註：給 Adam 的提醒。'],
   [''],
   ['「紀錄」分頁由網頁自動寫入，一列一組，記的是 Adam 實際做的動作、重量、單位和次數（包含臨時換的機器）。log.js 的舊紀錄也已搬進來（ID 開頭是 legacy-）。請不要改「ID」欄。'],
@@ -474,13 +474,47 @@ function logColumns_(log) {
   }
   var col = {};
   LOG_HEAD.forEach(function (h) { col[h] = names.indexOf(h); });
+  col[REST_HEADER] = names.indexOf(REST_HEADER);
   if (names.indexOf('單邊') >= 0 && col['每邊'] < 0) col['每邊'] = names.indexOf('單邊');
   if (col['ID'] < 0 || col['動作'] < 0 || col['日期'] < 0) throw new Error('「紀錄」第一列要有「日期」「動作」「ID」欄');
   return { col: col, width: Math.max(names.length, 1) };
 }
 
+var REST_HEADER = '實際組間休息（秒）';
+
+// 不新增列或欄。只允許對唯一、同日、同動作的組別寫入一次，斷線重送相同值可確認。
+function applyRest_(log, op) {
+  if (!Number.isSafeInteger(op.seconds) || op.seconds < 0 || !isRealIso_(op.date) ||
+      !op.exercise || typeof op.id !== 'string' || /^legacy-/.test(op.id)) throw new Error('實休資料不符');
+  var names = headerIndex_(log).names;
+  function column(name) {
+    var i = names.indexOf(name);
+    if (i < 0 || i !== names.lastIndexOf(name)) throw new Error('請檢查紀錄欄位');
+    return i;
+  }
+  var idCol = column('ID'), restCol = column(REST_HEADER);
+  var count = log.getLastRow() - 1;
+  var ids = count ? log.getRange(2, idCol + 1, count, 1).getValues() : [];
+  var row = 0;
+  ids.forEach(function (r, i) {
+    if (String(r[0]) !== op.id) return;
+    if (row) throw new Error('紀錄 ID 重複');
+    row = i + 2;
+  });
+  if (!row) throw new Error('找不到對應組別');
+  var values = log.getRange(row, 1, 1, names.length).getValues()[0];
+  if (isoOf_(values[column('日期')]) !== op.date ||
+      String(values[column('動作')]).trim() !== op.exercise) throw new Error('組別不符');
+  var cell = log.getRange(row, restCol + 1);
+  if (cell.getFormulas()[0][0]) throw new Error('實休欄已有公式');
+  if (values[restCol] === '') cell.setValues([[op.seconds]]);
+  else if (values[restCol] !== op.seconds) throw new Error('已有不同實休紀錄');
+  return { id: op.id, op: 'rest' };
+}
+
 function applyOp_(log, op) {
   if (!op || !op.id) throw new Error('缺少 id');
+  if (op.op === 'rest') return applyRest_(log, op);
   var lc = logColumns_(log);
   var row = findRowById_(log, String(op.id), lc.col['ID']);
   if (op.op === 'delete') {
@@ -521,7 +555,18 @@ function applyOp_(log, op) {
   line = line.map(function (v) {
     return typeof v === 'string' && /^\s*=/.test(v) ? "'" + v : v;
   });
-  log.getRange(target, 1, 1, lc.width).setValues([line]);
+  // 編輯備註或重排組號時，只寫既有訓練欄。保留實休、額外欄位與公式。
+  var formulas = log.getRange(target, 1, 1, lc.width).getFormulas()[0];
+  var owned = LOG_HEAD.map(function (name) { return lc.col[name]; });
+  var start = -1;
+  for (var i = 0; i <= lc.width; i++) {
+    if (owned.indexOf(i) >= 0 && !formulas[i]) {
+      if (start < 0) start = i;
+    } else if (start >= 0) {
+      log.getRange(target, start + 1, 1, i - start).setValues([line.slice(start, i)]);
+      start = -1;
+    }
+  }
   return { id: op.id, op: 'log', updated: !!row };
 }
 
@@ -573,7 +618,7 @@ function readMenu_(sheet) {
   // 「10-12」被試算表當成日期時，還原成「月-日」那兩個數字。
   var repsText = function (v) { return v instanceof Date ? (v.getMonth() + 1) + '-' + v.getDate() : String(v).trim(); };
   return sheet.getRange(2, 1, n, head.cols).getValues().map(function (r, i) {
-    var weight = cell(r, 'weight'), rest = Number(cell(r, 'rest'));
+    var weight = cell(r, 'weight'), rest = cell(r, 'rest');
     var extra = [];
     cols.extra.forEach(function (c) {
       var v = text(r[c.index] == null ? '' : r[c.index]);
@@ -586,7 +631,8 @@ function readMenu_(sheet) {
       weight: weight === '' || !isFinite(Number(weight)) ? null : Number(weight),
       unit: unitOf_(text(cell(r, 'unit'))),
       perSide: yesNo_(text(cell(r, 'perSide'))),
-      rest: rest > 0 ? Math.round(rest) : 90, // 空白用預設 90；跟 train-core.js 的 DEFAULTS.rest 保持一致，gas.test.js 會綁住（Code.gs 不能 import）
+      rest: (typeof rest === 'string' || typeof rest === 'number') &&
+        Number.isSafeInteger(Number(rest)) && Number(rest) > 0 ? Number(rest) : null,
       note: text(cell(r, 'note')), extra: extra
     };
   }).filter(function (m) { return m.date && m.exercise; });
@@ -605,6 +651,7 @@ function readLog_(sheet) {
       date: isoOf_(get('日期')), day: String(get('課表')), exercise: String(get('動作')).trim(), set: Number(get('第幾組')) || 1,
       weight: w === '' || !isFinite(Number(w)) ? null : Number(w), unit: unitOf_(String(get('單位'))) || 'lb',
       perSide: yesNo_(String(get('每邊'))) === true, reps: Number(get('次數')) || 0,
+      actualRest: get(REST_HEADER) === '' ? null : get(REST_HEADER),
       at: String(get('時間戳')), note: String(get('備註')), id: String(get('ID')),
       order: orderRaw === '' || !isFinite(orderNum) || !(orderNum > 0) ? null : orderNum
     };
@@ -695,7 +742,7 @@ function scriptCache_() {
   return CacheService.getScriptCache();
 }
 
-function cacheGenKey_(kind) { return 'wm:v1:' + kind + ':gen'; }
+function cacheGenKey_(kind) { return 'wm:v2:' + kind + ':gen'; }
 
 function newCacheGen_() {
   return String(new Date().getTime()) + '-' + Math.floor(Math.random() * 1000000000);
@@ -725,7 +772,7 @@ function invalidateReadCache_() {
   } catch (err) {}
 }
 
-function cacheBase_(kind, gen) { return 'wm:v1:' + kind + ':' + gen; }
+function cacheBase_(kind, gen) { return 'wm:v2:' + kind + ':' + gen; }
 
 function cacheRead_(kind) {
   try {
@@ -852,7 +899,7 @@ function fitnessSchema_() {
   return {
     menu: [MENU_SHEET, MENU_HEAD.filter(function (h) { return h !== '備註'; })],
     records: [LOG_SHEET, LOG_HEAD.filter(function (h) { return h !== '備註'; }).concat([
-      'RIR', '實際組間休息（秒）', '訓練總時間（分鐘）', '熱身組', '力竭', '動作替換原因', '訓練平均心率（bpm）'
+      'RIR', REST_HEADER, '訓練總時間（分鐘）', '熱身組', '力竭', '動作替換原因', '訓練平均心率（bpm）'
     ])],
     steps: [STEPS_SHEET, STEPS_HEAD],
     body: ['身體組成', '日期|體重 (kg)|體脂率 (%)|骨骼肌量 (kg)|腰圍 (cm)|脂肪量 (kg)|除脂體重 (kg)|BMI|七日平均體重 (kg)'.split('|')],
