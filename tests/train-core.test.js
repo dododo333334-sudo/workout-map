@@ -76,7 +76,7 @@ assert.deepStrictEqual(T.DEFAULTS, { rest: 90, sets: 3, unit: 'lb' });
 assert.strictEqual(T.buildCards([], { added: [{ key: 'x1', name: '器械捲腹' }] }, [])[0].sets, 3);
 assert.strictEqual(T.buildCards([], { added: [{ key: 'x1', name: '器械捲腹' }] }, [])[0].rest, 75);
 
-// 指定動作的秒數優先於舊菜單，換動作則依實際做的機器。
+// 菜單秒數優先，換動作則依實際做的機器。
 const restMenu = [
   { exercise: '坐姿器械胸推', day: 'Day A', rest: 90 },
   { exercise: '坐姿器械胸推', day: 'B', rest: 110 },
@@ -85,7 +85,7 @@ const restMenu = [
   { exercise: '器械側平舉', day: 'Day A', rest: 120 },
   { exercise: '自訂動作', day: 'Day C' }
 ];
-assert.deepStrictEqual(T.buildCards(restMenu).map(c => c.rest), [165, 110, 120, 120, 75, 90]);
+assert.deepStrictEqual(T.buildCards(restMenu).map(c => c.rest), [90, 110, 90, 90, 120, 90]);
 assert.strictEqual(T.buildCards(restMenu, { rename: { m0: 'Cable 三頭下壓' } })[0].rest, 75);
 assert.strictEqual(T.buildCards([], {}, [{ exercise: 'Newtech M-Torture 2-way row（掛槓片）' }])[0].rest, 120);
 
@@ -393,3 +393,37 @@ T.mapPool([1, 2, 3, 4], 2, function (n) {
   console.error(err);
   process.exit(1);
 });
+
+for (const rest of [1, 37, 90, '113', 180, 600]) {
+  for (const exercise of ['器械側平舉', 'Cable 三頭下壓', '腿推機', '坐姿器械胸推']) {
+    assert.equal(T.buildCards([{exercise, day:'Day A', rest}])[0].rest, Number(rest));
+  }
+}
+for (const rest of [null, undefined, '', ' ', true, 'x', -5, 0, Infinity, 1.5]) {
+  assert.deepStrictEqual(T.buildCards(restMenu.map(item => ({...item, rest}))).map(c => c.rest),
+    [165, 90, 120, 120, 75, 90]);
+}
+assert.equal(T.buildCards(restMenu, {rename:{m0:'器械側平舉'}})[0].rest, 120);
+const timer = {id:'s2', startedAt:10000, endAt:100000};
+assert.equal(T.restText(timer.endAt, 115000), '+00:15');
+assert.equal(T.restText(timer.endAt, 100000), '+00:00');
+assert.equal(T.elapsedRest(timer, 115000), 105);
+assert.equal(T.elapsedRest(timer, 80000), 70);
+assert.equal(T.elapsedRest(timer, 9999), null);
+assert.equal(T.elapsedRest({endAt:100000}, 115000), null);
+for (const delta of [15, -15]) {
+  assert.equal(T.elapsedRest({...timer, endAt:T.shiftEnd(timer.endAt, delta, 50000)}, 80000),70);
+}
+const pause = {id:'s2', op:'rest', date:day, seconds:105, exercise:relog.exercise, v:2};
+const offline = T.queueAdd([relog], pause);
+assert.deepStrictEqual(T.setRecords([], offline, day)['腿推機|1'].id, 's2');
+assert.deepStrictEqual(T.queueAdd(offline, relog), [relog, pause]);
+assert.deepStrictEqual(T.queueAdd(offline, pause), offline);
+assert.deepStrictEqual(T.acknowledgedOps(offline, offline), offline);
+assert.deepStrictEqual(T.queueDrop(offline, T.acknowledgedOps(offline,[relog])), [pause]);
+const cancel = { ...del, id:'s2' };
+assert.deepStrictEqual(T.queueAdd(offline, cancel), [cancel]);
+assert.deepStrictEqual(T.queueAdd([cancel], pause), [cancel]);
+// 菜單回應可能落後於重送確認，復原刪除的組別仍須帶回實休。
+assert.equal(T.mergeMenuLogged([], [], [], {inflight:offline,trustServer:true})[0].actualRest,105);
+assert.deepStrictEqual(T.mergeMenuLogged([], [], [pause], {trustServer:true}),[]);

@@ -100,7 +100,7 @@ const loadGas = () => {
     get: parameter => JSON.parse(ctx.doGet({ parameter }).content),
     post: body => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).content),
     forgetCache: () => cacheStore.clear(),
-    bumpGen: kind => cache.put('wm:v1:' + kind + ':gen', 'bumped-' + Math.random(), 21600)
+    bumpGen: kind => cache.put(ctx.cacheGenKey_(kind), 'bumped-' + Math.random(), 21600)
   };
 };
 module.exports = { loadGas };

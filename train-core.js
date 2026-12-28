@@ -3,7 +3,6 @@
   'use strict';
 
   // 預設值集中在這裡：新增動作的組數、組間休息、沒填單位時的單位。
-  // Code.gs 不能 import，後端空白休息秒數的 90 要跟 DEFAULTS.rest 保持一致，gas.test.js 會綁住。
   var DEFAULTS = { rest: 90, sets: 3, unit: 'lb' };
   // 重量／次數輸入的長度上限（跟預設值分開，不要混在一起）。
   var INPUT_LIMITS = { weightWhole: 4, weightFrac: 2, reps: 3 };
@@ -154,33 +153,52 @@
     return regions;
   }
 
-  // 依實際做的動作決定休息時間，未分類的動作沿用菜單秒數。
+  // 教練的正整數秒數優先，未填時才依實際動作分類。
   function restSeconds(name, day, plannedRest) {
+    if ((typeof plannedRest === 'number' || typeof plannedRest === 'string') &&
+        Number.isSafeInteger(Number(plannedRest)) && Number(plannedRest) > 0) return Number(plannedRest);
     if (/^(?:day\s*)?a$/i.test(String(day || '').trim()) && name === '坐姿器械胸推（掛槓片）') return 165;
     if (/腿推|划船|下拉|上斜胸推|上胸推|肩推/.test(name) || name === 'Newtech M-Torture 2-way row（掛槓片）') return 120;
     if (/側平舉|三頭|二頭|飛鳥|腿彎舉|腿伸屈|腿伸展|髖外展|髖內收|捲腹|提踵/.test(name)) return 75;
-    return plannedRest > 0 ? plannedRest : DEFAULTS.rest;
+    return DEFAULTS.rest;
   }
 
-  // 佇列一筆 id 只留最新一次的操作（記錄後又改、又撤銷，只送最後狀態）。
+  function elapsedRest(rest, now) {
+    if (!rest || !rest.id || !Number.isFinite(rest.startedAt) || now < rest.startedAt) return null;
+    return Math.floor((now - rest.startedAt) / 1000);
+  }
+
+  function restText(endAt, now) {
+    if (endAt > now) return clockText(endAt - now);
+    return '+' + clockText(Math.floor((now - endAt) / 1000) * 1000).padStart(5, '0');
+  }
+
+  // 同一 ID 可同時有組數和實休，更新備註時仍須先建組，刪組則一起丟棄。
   function queueAdd(queue, op) {
-    return queue.filter(function (q) { return q.id !== op.id; }).concat([op]);
+    var others = queue.filter(function (q) { return q.id !== op.id; });
+    var same = queue.filter(function (q) { return q.id === op.id; });
+    if (op.op === 'delete') return others.concat(op);
+    if (op.op === 'rest') {
+      if (same.some(function (q) { return q.op === 'delete'; })) return queue;
+      return others.concat(same.filter(function (q) { return q.op === 'log'; }), op);
+    }
+    return others.concat(op, same.filter(function (q) { return q.op === 'rest'; }));
   }
 
   // 送成功後移掉；送出途中又被改過（v 不同）的保留，下次再送。
   function queueDrop(queue, sent) {
     return queue.filter(function (q) {
-      return !sent.some(function (s) { return s.id === q.id && s.v === q.v; });
+      return !sent.some(function (s) { return s.id === q.id && s.op === q.op && s.v === q.v; });
     });
   }
 
   // 後端即使整批回應 success，每一筆操作仍可能失敗。
   function acknowledgedOps(sent, outcomes) {
-    var confirmed = new Map();
+    var confirmed = new Set();
     (Array.isArray(outcomes) ? outcomes : []).forEach(function (outcome) {
-      if (outcome && !outcome.error) confirmed.set(String(outcome.id), outcome.op);
+      if (outcome && !outcome.error) confirmed.add(outcome.op + ':' + outcome.id);
     });
-    return sent.filter(function (op) { return confirmed.get(String(op.id)) === op.op; });
+    return sent.filter(function (op) { return confirmed.has(op.op + ':' + op.id); });
   }
 
   // 從 log.js 的 TRAINING_LOG 找某台機器在 beforeDate 之前最近一次的每一組。
@@ -243,6 +261,7 @@
         weight: hasWeight ? target.weight : null,
         unit: hasWeight ? target.unit || '' : '',
         perSide: hasWeight ? target.perSide : null,
+        rest: target ? target.rest : null,
         reps: target ? target.reps || '' : '',
         note: target ? target.note || '' : '',
         extra: target ? target.extra || [] : [],
@@ -260,7 +279,7 @@
       return renamed && renamed !== planned ? replacementDefaults(card) : card;
     });
     (edits.added || []).forEach(function (a) {
-      var card = { key: a.key, planned: '', name: canonicalName(rename[a.key] || a.name), sets: DEFAULTS.sets, reps: '', rest: DEFAULTS.rest, weight: null,
+      var card = { key: a.key, planned: '', name: canonicalName(rename[a.key] || a.name), sets: DEFAULTS.sets, reps: '', rest: null, weight: null,
         unit: '', perSide: null, note: '', extra: [], day: a.day || '', added: true };
       cards.push(card.name === canonicalName(a.name) ? card : replacementDefaults(card));
     });
@@ -269,11 +288,12 @@
       var loggedName = canonicalName(r.exercise);
       if (names.indexOf(loggedName) >= 0) return;
       names.push(loggedName);
-      cards.push({ key: 'o:' + loggedName, planned: '', name: loggedName, sets: 1, reps: '', rest: DEFAULTS.rest, weight: null,
+      cards.push({ key: 'o:' + loggedName, planned: '', name: loggedName, sets: 1, reps: '', rest: null, weight: null,
         unit: r.unit, perSide: r.perSide, note: '', extra: [], day: r.day, added: true });
     });
     cards.forEach(function (c) {
-      c.rest = restSeconds(c.name, c.day, c.rest);
+      var recommendation = c.added && recommendations.get(c.name);
+      c.rest = restSeconds(c.name, c.day, recommendation ? recommendation.rest : c.rest);
       if (unit[c.key]) c.unitEdit = unit[c.key];
       if (side[c.key] != null) c.perSideEdit = side[c.key];
     });
@@ -410,6 +430,11 @@
     (logged || []).forEach(put);
     (queue || []).forEach(function (op) {
       if (op.date !== date) return;
+      if (op.op === 'rest') {
+        var row = Object.values(map).find(function (r) { return r.id === op.id; });
+        if (row) row.actualRest = op.seconds;
+        return;
+      }
       Object.keys(map).forEach(function (k) { if (map[k].id === op.id) delete map[k]; });
       if (op.op === 'log') put(op);
     });
@@ -655,6 +680,10 @@
     function apply(op) {
       if (!op || op.id == null || op.id === '') return;
       var id = String(op.id);
+      if (op.op === 'rest' && byId[id]) {
+        byId[id] = Object.assign({}, byId[id], { actualRest: op.seconds });
+        return;
+      }
       if (op.op === 'delete') {
         delete byId[id];
         return;
@@ -716,6 +745,7 @@
 
   var api = {
     DEFAULTS: DEFAULTS, INPUT_LIMITS: INPUT_LIMITS,
+    elapsedRest: elapsedRest, restText: restText,
     remainingMs: remainingMs, shiftEnd: shiftEnd, clockText: clockText, firstNumber: firstNumber,
     canonicalName: canonicalName, primaryRegions: primaryRegions,
     queueAdd: queueAdd, queueDrop: queueDrop, acknowledgedOps: acknowledgedOps, lastFromLog: lastFromLog, lastFromRecords: lastFromRecords,

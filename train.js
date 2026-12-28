@@ -103,6 +103,10 @@
   function queue() { return readJson(KEY_QUEUE, []); }
   function stage(op) {
     op.v = Date.now() + Math.random();
+    if (op.op === 'delete') {
+      var active = readJson(KEY_REST, null);
+      if (active && active.id === op.id) cancelRest();
+    }
     applyLocal(op);
     writeJson(KEY_QUEUE, T.queueAdd(queue(), op));
   }
@@ -120,8 +124,14 @@
     }
     var data = state.data;
     if (!data || data.date !== op.date) return;
-    data.logged = (data.logged || []).filter(function (r) { return r.id !== op.id; });
-    if (op.op === 'log') data.logged.push(op);
+    if (op.op === 'rest') {
+      (data.logged || []).forEach(function (r) {
+        if (r.id === op.id) r.actualRest = op.seconds;
+      });
+    } else {
+      data.logged = (data.logged || []).filter(function (r) { return r.id !== op.id; });
+      if (op.op === 'log') data.logged.push(op);
+    }
     data.localRev = writeRev;
     var cache = readJson(KEY_CACHE, {});
     cache[data.date] = data;
@@ -174,9 +184,8 @@
     var byDate = {};
     function add(op) {
       if (!op || !op.date || op.id == null) return;
-      var list = byDate[op.date] || (byDate[op.date] = []);
-      for (var i = 0; i < list.length; i++) if (list[i].id === op.id) { list[i] = op; return; }
-      list.push(op);
+      var list = byDate[op.date] || [];
+      byDate[op.date] = T.queueAdd(list, op);
     }
     inflightOps.forEach(add);
     queue().forEach(add); // 同一組可能在傳送途中又修改了備註，以最新佇列為準。
@@ -234,6 +243,8 @@
     var today = todayIso();
     // 首次進入看今天的步數，即使今天沒有課表；不能用最近的訓練日代替。
     var requested = date || today;
+    var active = readJson(KEY_REST, null);
+    if (active && (active.date !== requested || T.elapsedRest(active, Date.now()) == null)) cancelRest();
     state.loading = true;
     state.error = '';
     state.date = requested;
@@ -433,6 +444,8 @@
     for (var i = 0; i < cards.length; i++) if (cards[i] === node) index = i;
     var order = (cardOrder[date] || {})[card.key];
     if (order == null) order = 1000 + index; // 自己加的動作排在菜單後面
+    var active = readJson(KEY_REST, null);
+    if (active && active.exercise === card.name) cancelRest();
     hiddenFor(date)[card.key] = card.name;
     removedCards[date + '|' + card.key] = { node: node, order: order };
     node.classList.add('is-removing');
@@ -589,6 +602,12 @@
       var empty = make('li', 'today-empty', '今天的動作都跳過了。');
       empty.id = 'today-all-skipped';
       list.appendChild(empty);
+    }
+    var active = readJson(KEY_REST, null);
+    if (active) {
+      var owner = visible.find(function (c) { return c.name === active.exercise; });
+      if (owner && Object.values(records).some(function (r) { return r.id === active.id; })) openCard = owner.key;
+      else if (!state.loading) cancelRest();
     }
     visible.forEach(function (card) { list.appendChild(exerciseCard(card, records)); });
     paintSkipped();
@@ -839,6 +858,8 @@
     entry.hidden = true;
     toggle.setAttribute('aria-controls', entry.id);
     toggle.addEventListener('click', function () {
+      var active = readJson(KEY_REST, null);
+      if (active && active.exercise !== card.name) cancelRest();
       openCard = openCard === card.key ? '' : card.key;
       paintCards();
       if (openCard === '' && !toggle.getClientRects().length) focusCardControl(node);
@@ -920,6 +941,7 @@
       openPicker('換成哪個動作？', '', function (name) {
         if (T.canonicalName(name) === card.name) { swap.focus(); return; }
         var e = readEdits();
+        cancelRest();
         e.rename[card.key] = name;
         delete e.unit[card.key];
         delete e.perSide[card.key];
@@ -987,7 +1009,11 @@
         if (!node.isConnected || !state.data || state.data.date !== date) return;
         rows.insertBefore(api.row, rows.children[idx] || null);
         renumber(idx);
-        if (rec && api.getNo() === removedNo) enqueue(Object.assign({}, rec, { op: 'log', set: removedNo }));
+        if (rec && api.getNo() === removedNo) {
+          stage(Object.assign({}, rec, { op: 'log', set: removedNo }));
+          if (Number.isSafeInteger(rec.actualRest)) stage(restOp(rec, rec.actualRest));
+          flush();
+        }
         saveSetCount();
         syncCard(false);
         closeDone();
@@ -1005,6 +1031,11 @@
         if (record) {
           var op = Object.assign({}, record, { op: 'log', set: i + 1 });
           child.setCurrent(op);
+          var active = readJson(KEY_REST, null);
+          if (active && active.id === op.id) {
+            active.label = op.exercise + ' · 第 ' + op.set + ' 組後';
+            writeJson(KEY_REST, active);
+          }
           enqueue(op);
         }
       }
@@ -1021,6 +1052,7 @@
         if (!list[i].classList.contains('is-done')) complete = false;
       }
       node.classList.toggle('is-complete', complete);
+      if (complete && node.isConnected && openCard === card.key) cancelRest();
       if (justNow && complete && !was) {
         popCard(node);
         var incomplete = Array.from($('today-list').querySelectorAll('.tx-card:not(.is-complete):not(.is-removing)'));
@@ -1204,9 +1236,17 @@
       current = op;
       paint();
       stage(op);
-      onChange(true); // syncCard 附上草稿後再一起送出
+      cancelRest(); // 沒有明確按下開始或跳過，前一組留空。
+      var complete = onChange(true); // syncCard 附上草稿後再一起送出
       popSet(row, btn);
-      startRest(card.rest, card.name + ' 第 ' + no + ' 組完成');
+      if (!complete) {
+        startRest(card.rest, op);
+        // 只在倒數條擋住下一列時捲動，避免遮住下一組的重量和次數。
+        var pending = row.parentNode.querySelector('.tx-set:not(.is-done)');
+        if (pending && pending.getBoundingClientRect().bottom > window.innerHeight - $('rest').offsetHeight - 16) {
+          pending.scrollIntoView({ block: 'nearest' });
+        }
+      }
       if (dayComplete()) showDone();
     });
 
@@ -1290,6 +1330,7 @@
       var key = 'x' + Date.now().toString(36);
       e.added.push({ key: key, name: name, day: $('today-day').textContent || '' });
       saveEdits(e);
+      cancelRest();
       openCard = key;
       rerenderCard(key);
       $('entry-' + encodeURIComponent(key)).querySelector('input').focus({ preventScroll: true });
@@ -1529,6 +1570,7 @@
     return true;
   }
   function showDone() {
+    cancelRest();
     var box = $('done-modal');
     if (!box) return;
     var summary = T.sessionSummary(dayLogs());
@@ -1582,9 +1624,14 @@
   }
 
   /* ---------- 休息倒數 ---------- */
-  function startRest(sec, label) {
+  function startRest(sec, record) {
     unlockAudio();
-    var rest = { endAt: Date.now() + sec * 1000, total: sec * 1000, label: label, fired: false };
+    var startedAt = Date.parse(record.at);
+    var rest = {
+      id: record.id, date: record.date, exercise: record.exercise, startedAt: startedAt,
+      endAt: startedAt + sec * 1000, total: sec * 1000, fired: false,
+      label: record.exercise + ' · 第 ' + record.set + ' 組後'
+    };
     writeJson(KEY_REST, rest);
     scheduleBeep(rest.endAt);
     showRest();
@@ -1593,10 +1640,8 @@
     var rest = readJson(KEY_REST, null);
     var sheet = $('rest');
     if (!rest) { sheet.hidden = true; stopTicking(); stopRing(); return; }
-    var now = Date.now();
-    if (rest.fired && now - rest.endAt > 3200) { sheet.hidden = true; stopTicking(); stopRing(); return; }
+    if (rest.date !== state.date || T.elapsedRest(rest, Date.now()) == null) { cancelRest(); return; }
     sheet.hidden = false;
-    $('rest-label').textContent = rest.label;
     tick();
     if (!restTimer) restTimer = setInterval(tick, 250);
   }
@@ -1663,10 +1708,13 @@
   }
   function tick() {
     var rest = readJson(KEY_REST, null);
-    if (!rest) return;
+    if (!rest) { showRest(); return; }
     var now = Date.now();
     var left = T.remainingMs(rest.endAt, now);
-    $('rest-time').textContent = left > 0 ? T.clockText(left) : '時間到';
+    $('rest-time').textContent = T.restText(rest.endAt, now);
+    $('rest-minus').disabled = !left;
+    var label = (left ? '' : '超時 · ') + rest.label;
+    if ($('rest-label').textContent !== label) $('rest-label').textContent = label;
     // 環的位置跟這次算出的剩餘時間走；anime 只把兩次 tick 之間畫順，不自己計時。
     try { paintRing(rest, now); } catch (err) {}
     $('rest').classList.toggle('is-over', left <= 0);
@@ -1675,7 +1723,6 @@
     rest.fired = true;
     writeJson(KEY_REST, rest);
     try { alarm(rest); } catch (err) {}
-    setTimeout(showRest, 3200);
   }
   function adjustRest(delta) {
     var rest = readJson(KEY_REST, null);
@@ -1689,7 +1736,25 @@
     else scheduleBeep(rest.endAt);
     showRest();
   }
-  function skipRest() {
+  function restOp(record, seconds) {
+    return { op: 'rest', id: record.id, date: record.date, exercise: record.exercise, seconds: seconds };
+  }
+  function finishRest() {
+    var rest = readJson(KEY_REST, null);
+    var seconds = T.elapsedRest(rest, Date.now());
+    if (!rest) return;
+    cancelRest();
+    if (seconds == null || rest.date !== state.date) return;
+    var row = Array.from(document.querySelectorAll('#today-list .tx-set')).find(function (node) {
+      var record = node._api.getCurrent();
+      return record && record.id === rest.id && record.exercise === rest.exercise;
+    });
+    if (!row) return;
+    row._api.getCurrent().actualRest = seconds;
+    enqueue(restOp(rest, seconds));
+  }
+  function cancelRest() {
+    if (!readJson(KEY_REST, null)) return;
     clearScheduled();
     localStorage.removeItem(KEY_REST);
     showRest();
@@ -1866,7 +1931,8 @@
     $('steps-sync').addEventListener('click', function () { load(state.date); });
     $('rest-minus').addEventListener('click', function () { adjustRest(-15); });
     $('rest-plus').addEventListener('click', function () { adjustRest(15); });
-    $('rest-skip').addEventListener('click', skipRest);
+    $('rest-skip').addEventListener('click', finishRest);
+    $('rest-next').addEventListener('click', finishRest);
     $('today-add-ex').addEventListener('click', addExercise);
     $('undo-btn').addEventListener('click', function () {
       var action = undoAction;
