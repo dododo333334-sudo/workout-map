@@ -527,6 +527,17 @@ body:has(.rest:not([hidden])) .wrap { padding-bottom: calc(178px + env(safe-area
   color: var(--ink); background: var(--bg); font: inherit; font-size: 16px; line-height: 1.5;
 }
 .tx-feedback textarea::placeholder, .tx-feedback small { color: var(--muted); opacity: 1; font-size: 13px; }
+.tx-feedback-status {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  min-height: 24px; text-align: right;
+}
+.tx-feedback-status[data-state="ok"] small { color: var(--primary); }
+.tx-feedback-status[data-state="error"] small { color: var(--danger); }
+.tx-feedback-retry {
+  min-height: 44px; padding: 0 16px; border-radius: 10px;
+  background: var(--danger-bg); color: var(--danger); font-weight: 700;
+}
+body:has(.rest:not([hidden])) .tx-feedback { scroll-margin-bottom: calc(184px + env(safe-area-inset-bottom)); }
 .tx-feedback textarea:focus { outline: 2px solid var(--primary); outline-offset: 2px; }
 .tx-add { min-height: 44px; border-radius: var(--radius); }
 .tx-sets { margin-top: 0; }
