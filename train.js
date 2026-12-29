@@ -24,6 +24,7 @@
   var initialRecords = null;
   var flushing = false;
   var syncFailed = false;
+  var failedLogs = new Map();
   var openCard = null;
   // 跳過的動作只藏在這次開啟的畫面裡（不存手機、不動試算表），重新整理就會回來。
   var hiddenCards = {}; // date -> { cardKey: 動作名稱 }
@@ -60,7 +61,7 @@
     } catch (err) { return fallback; }
   }
   function writeJson(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch (err) {}
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (err) { return false; }
   }
   function todayIso() {
     var d = new Date();
@@ -100,7 +101,12 @@
   }
 
   /* ---------- 離線佇列 ---------- */
-  function queue() { return readJson(KEY_QUEUE, []); }
+  // 儲存空間不足時仍保留本頁待送資料，不能把寫入失敗當成已確認。
+  var memoryQueue = null;
+  function queue() { return memoryQueue || readJson(KEY_QUEUE, []); }
+  function saveQueue(ops) {
+    memoryQueue = writeJson(KEY_QUEUE, ops) ? null : ops;
+  }
   function stage(op) {
     op.v = Date.now() + Math.random();
     if (op.op === 'delete') {
@@ -108,7 +114,7 @@
       if (active && active.id === op.id) cancelRest();
     }
     applyLocal(op);
-    writeJson(KEY_QUEUE, T.queueAdd(queue(), op));
+    saveQueue(T.queueAdd(queue(), op));
   }
   function enqueue(op) {
     stage(op);
@@ -142,6 +148,7 @@
     if (flushing || !pending.length) { paintSync(); return Promise.resolve(); }
     flushing = true;
     syncFailed = false;
+    failedLogs.clear();
     inflightOps = pending.slice();
     paintSync();
     var sent = false;
@@ -149,9 +156,17 @@
       var acknowledged = T.acknowledgedOps(pending, response.done);
       sent = acknowledged.length === pending.length;
       syncFailed = !sent;
-      writeJson(KEY_QUEUE, T.queueDrop(queue(), acknowledged));
+      saveQueue(T.queueDrop(queue(), acknowledged));
       if (acknowledged.length) loadRecords();
     }, function () { syncFailed = true; }).then(function () {
+      if (syncFailed) {
+        var remaining = queue();
+        pending.forEach(function (op) {
+          if (op.op === 'log' && remaining.some(function (r) {
+            return r.op === 'log' && r.id === op.id && r.v === op.v;
+          })) failedLogs.set(op.id, op.v);
+        });
+      }
       inflightOps = [];
       flushing = false;
       paintSync();
@@ -162,7 +177,11 @@
   function paintSync() {
     var node = $('today-sync');
     if (!node) return;
-    var n = queue().length;
+    var pending = queue();
+    document.querySelectorAll('.tx-feedback').forEach(function (box) {
+      box.paintFeedback(pending);
+    });
+    var n = pending.length;
     var status = state.error || syncFailed && n ? 'error' : !state.data || n ? 'pending' : 'ok';
     node.dataset.status = status;
     node.disabled = flushing || status === 'ok' || !n && !state.error;
@@ -606,8 +625,9 @@
     var active = readJson(KEY_REST, null);
     if (active) {
       var owner = visible.find(function (c) { return c.name === active.exercise; });
-      if (owner && Object.values(records).some(function (r) { return r.id === active.id; })) openCard = owner.key;
-      else if (!state.loading) cancelRest();
+      if (owner && Object.values(records).some(function (r) { return r.id === active.id; })) {
+        if (openCard == null) openCard = owner.key;
+      } else if (!state.loading) cancelRest();
     }
     visible.forEach(function (card) { list.appendChild(exerciseCard(card, records)); });
     paintSkipped();
@@ -789,7 +809,14 @@
     input.setAttribute('aria-describedby', hint.id);
     input.rows = 2;
     input.placeholder = '例如最後兩下有點吃力，下次想維持重量';
-    box.append(label, input, hint);
+    var status = make('div', 'tx-feedback-status');
+    var retry = make('button', 'tx-feedback-retry', '重試');
+    retry.type = 'button';
+    retry.setAttribute('aria-label', '重試上傳' + name + '備註');
+    retry.addEventListener('click', function () { input.focus(); flush(); });
+    hint.setAttribute('role', 'status');
+    status.append(hint, retry);
+    box.append(label, input, status);
     entry.appendChild(box);
 
     function completed() {
@@ -801,17 +828,44 @@
     input.value = saved || readJson(draftKey, '');
     var count = initial.length;
     var timer;
-    function describe() {
-      hint.textContent = count ? '隨訓練紀錄自動同步到試算表' :
-        (input.value ? '草稿保留在此裝置，完成一組後自動同步' : '完成一組後自動同步到試算表');
-    }
+    var draftSaved = true;
+    var edited = new Set();
+    // 同一組的實休與其他動作可獨立失敗。只看承載備註的 log，含清空操作。
+    box.paintFeedback = function (pending) {
+      var dirty = pending.filter(function (op) {
+        if (op.op !== 'log') return false;
+        return edited.has(op.id) || (op.note != null &&
+          completed().some(function (api) { return api.getCurrent().id === op.id; }));
+      });
+      var mode = 'idle';
+      var text = '輸入後自動同步';
+      if (!count) {
+        mode = draftSaved ? 'draft' : 'error';
+        text = !draftSaved ? '草稿未儲存，請勿關閉網頁' : input.value ?
+          '草稿已存於此裝置，完成一組後上傳' : '完成一組後自動同步';
+      } else if (dirty.length) {
+        var failed = dirty.some(function (op) { return failedLogs.get(op.id) === op.v; });
+        var sending = dirty.some(function (op) {
+          return inflightOps.some(function (r) { return r.op === 'log' && r.id === op.id && r.v === op.v; });
+        });
+        mode = sending ? 'sending' : failed ? 'error' : 'pending';
+        text = sending ? '同步中…' : failed ? '上傳失敗' : '待上傳';
+      } else if (input.value.trim() || edited.size) {
+        mode = 'ok';
+        text = input.value.trim() ? '已上傳' : '已同步清除';
+      }
+      retry.hidden = !(count && mode === 'error');
+      status.dataset.state = mode;
+      if (hint.textContent !== text) hint.textContent = text;
+    };
     function update(typing) {
       var done = completed();
       if (!typing && count === done.length) return;
       count = done.length;
-      describe();
       if (!count) {
-        writeJson(draftKey, input.value);
+        edited.clear();
+        draftSaved = writeJson(draftKey, input.value);
+        box.paintFeedback(queue());
         return;
       }
       var notes = T.feedbackNotes(done.map(function (api) { return api.getCurrent(); }), input.value);
@@ -821,6 +875,7 @@
         // 卡片顯示標準名稱，修改備註時保留試算表原本的機器名稱。
         var source = state.data.logged.find(function (r) { return r.id === rec.id; }) || rec;
         var op = Object.assign({}, source, { op: 'log', note: notes[i] });
+        edited.add(op.id);
         api.setCurrent(op);
         stage(op);
       });
@@ -831,7 +886,7 @@
         timer = setTimeout(flush, 800);
       } else flush();
     }
-    describe();
+    box.paintFeedback(queue());
     input.addEventListener('focus', function () {
       input.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
@@ -858,8 +913,6 @@
     entry.hidden = true;
     toggle.setAttribute('aria-controls', entry.id);
     toggle.addEventListener('click', function () {
-      var active = readJson(KEY_REST, null);
-      if (active && active.exercise !== card.name) cancelRest();
       openCard = openCard === card.key ? '' : card.key;
       paintCards();
       if (openCard === '' && !toggle.getClientRects().length) focusCardControl(node);
@@ -941,7 +994,8 @@
       openPicker('換成哪個動作？', '', function (name) {
         if (T.canonicalName(name) === card.name) { swap.focus(); return; }
         var e = readEdits();
-        cancelRest();
+        var active = readJson(KEY_REST, null);
+        if (active && active.exercise === card.name) cancelRest();
         e.rename[card.key] = name;
         delete e.unit[card.key];
         delete e.perSide[card.key];
@@ -1052,7 +1106,10 @@
         if (!list[i].classList.contains('is-done')) complete = false;
       }
       node.classList.toggle('is-complete', complete);
-      if (complete && node.isConnected && openCard === card.key) cancelRest();
+      if (complete && node.isConnected) {
+        var active = readJson(KEY_REST, null);
+        if (active && active.exercise === card.name) cancelRest();
+      }
       if (justNow && complete && !was) {
         popCard(node);
         var incomplete = Array.from($('today-list').querySelectorAll('.tx-card:not(.is-complete):not(.is-removing)'));
@@ -1330,7 +1387,6 @@
       var key = 'x' + Date.now().toString(36);
       e.added.push({ key: key, name: name, day: $('today-day').textContent || '' });
       saveEdits(e);
-      cancelRest();
       openCard = key;
       rerenderCard(key);
       $('entry-' + encodeURIComponent(key)).querySelector('input').focus({ preventScroll: true });

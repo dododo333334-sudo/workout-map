@@ -22,15 +22,16 @@ async function run(browser, width) {
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  let offline = false;
+  let offline = false, hold;
   const posts = [];
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin === 'http://workout.test') {
       return route.fulfill({path:path.join(__dirname, '..', url.pathname === '/' ? 'index.html' : url.pathname)});
     }
     if (url.hostname !== 'script.google.com' || offline) return route.abort();
     if (req.method() === 'POST') {
+      if (hold) await hold;
       posts.push(...req.postDataJSON().ops);
       return route.fulfill({json:api.post(req.postDataJSON())});
     }
@@ -58,16 +59,61 @@ async function run(browser, width) {
   await page.goto('http://workout.test/');
   await synced();
   assert.equal(await page.locator('.tx-rest-meta:visible').first().textContent(), '休息 90 秒');
+  const feedback = page.locator('.tx-entry:visible .tx-feedback');
+  const note = feedback.locator('textarea');
+  const status = text => feedback.getByText(text,{exact:true}).waitFor();
+  await note.fill('測試草稿');
+  await status('草稿已存於此裝置，完成一組後上傳');
+  assert.equal(posts.length,0);
   await done(0);
   await synced();
+  await status('已上傳');
+  assert.match(log[1][9],/給教練：測試草稿/);
   await timer('1:30');
   const next = await page.locator('.tx-set').nth(1).boundingBox();
   assert.ok(next.y + next.height <= (await page.locator('#rest').boundingBox()).y);
   await preview('countdown');
+  await select(1);
+  await at(10);
+  await timer('1:20');
+  assert.match(await page.locator('#rest-label').textContent(),/器械側平舉/);
+  await status('完成一組後自動同步');
+  await select(0);
+  await timer('1:20');
+  offline = true;
+  await note.fill('需要重送');
+  await status('待上傳');
+  await note.blur();
+  await status('上傳失敗');
+  await select(1);
+  await status('完成一組後自動同步');
+  await select(0);
+  await status('上傳失敗');
+  offline = false;
+  await feedback.locator('button').focus();
+  await page.keyboard.press('Enter');
+  await status('已上傳');
+  assert.match(log[1][9],/給教練：需要重送/);
+  let release;
+  hold = new Promise(resolve => { release = resolve; });
+  await note.fill('第一版');
+  await note.blur();
+  await status('同步中…');
+  await note.fill('修改版');
+  await status('待上傳');
+  hold = null;
+  release();
+  await status('已上傳');
+  assert.match(log[1][9],/給教練：修改版/);
+  await note.fill('');
+  await note.blur();
+  await status('已同步清除');
+  assert.ok(!log[1][9]);
+  await timer('1:20');
   await click('#rest-plus');
-  await timer('1:45');
+  await timer('1:35');
   await click('#rest-minus');
-  await timer('1:30');
+  await timer('1:20');
   await page.evaluate(() => {
     Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});
     document.dispatchEvent(new Event('visibilitychange'));
@@ -82,12 +128,15 @@ async function run(browser, width) {
   await synced();
   await timer('+00:15');
   await preview('overtime');
+  await select(1);
+  await timer('+00:15');
   await page.locator('#rest-next').focus();
   await page.keyboard.press('Enter');
   await page.evaluate(() => document.getElementById('rest-next').click());
   await synced();
   assert.equal(log[1][13],105);
   assert.equal(posts.filter(o=>o.op==='rest').length,1);
+  await select(0);
   offline = true;
   await done(1);
   await click('#rest-minus');
@@ -113,7 +162,8 @@ async function run(browser, width) {
   await done(0);
   await timer('1:30');
   await select(0);
-  await hidden();
+  await timer('1:30');
+  assert.match(await page.locator('#rest-label').textContent(),/Cable 三頭下壓/);
   await synced();
   assert.equal(log[4][13],undefined);
   await select(1);
@@ -132,6 +182,28 @@ async function run(browser, width) {
   await hidden();
   assert.equal(log.length,6);
   assert.deepEqual(log.slice(3).map(row=>row[13]),[undefined,undefined,undefined]);
+  // 結束視窗關閉後，在兩個動作各補一組。第二個動作接手，第一組不推算實休。
+  await page.reload();
+  await synced();
+  await select(0);
+  const add = () => click('.tx-entry:visible .tx-add');
+  await add();
+  await add();
+  await done(3);
+  await timer('1:30');
+  await select(1);
+  await add();
+  await add();
+  await at(320);
+  await done(2);
+  await synced();
+  await timer('1:30');
+  assert.match(await page.locator('#rest-label').textContent(), /Cable 三頭下壓/);
+  assert.equal(log[6][13],undefined);
+  await at(330);
+  await click('#rest-next');
+  await synced();
+  assert.equal(log[7][13],10);
   assert.deepEqual(errors,[]);
   await page.close();
   console.log(width,'OK');
